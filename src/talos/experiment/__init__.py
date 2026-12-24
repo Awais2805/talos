@@ -11,7 +11,10 @@ This module is platform: the loader, the shape, the hashing. The declarations it
 reads live in `experiments/` and are never imported by `talos/`.
 """
 
+from talos.experiment.guard import (RoleError, require_consistent_pools,
+                                    require_trainable)
 from talos.experiment.loader import ExperimentError, ExperimentLoader
 from talos.experiment.spec import ROLES, ExperimentSpec, Role
 
-__all__ = ["ExperimentError", "ExperimentLoader", "ExperimentSpec", "Role", "ROLES"]
+__all__ = ["ExperimentError", "ExperimentLoader", "ExperimentSpec", "Role", "ROLES",
+           "RoleError", "require_consistent_pools", "require_trainable"]
