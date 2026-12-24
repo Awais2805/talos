@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Talos</title>
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/css/playback.css">
+<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/controls/OrbitControls.js":"/vendor/three/OrbitControls.js"}}</script>
+<script type="module" src="/js/main.js"></script>
+</head>
+<body>
+<div id="app" data-tab="flows">
+  <header id="topbar">
+    <h1>Talos</h1>
+    <span id="mode" data-mode="none">NO DATA</span>
+    <span id="conn" role="status" data-state="down">Connecting…</span>
+    <a id="signout" href="/login" hidden>Sign out</a>
+    <dl class="stats">
+      <div><dt>Flows/s</dt><dd id="stat-flows">–</dd></div>
+      <div><dt>Traffic</dt><dd id="stat-bytes">–</dd></div>
+      <div><dt>Alerts</dt><dd id="stat-alerts">–</dd></div>
+    </dl>
+  </header>
+
+  <section id="now-playing" aria-label="Now playing" hidden>
+    <p id="np-random" hidden></p>
+    <ul id="np-items" aria-live="polite"></ul>
+    <details id="np-about" hidden><summary>About this</summary><ul id="np-basis"></ul></details>
+  </section>
+
+  <aside id="left" aria-label="Where the NIDS is operating">
+    <section id="panel-playback" class="panel" data-tab="playback" hidden>
+      <h2><button type="button" data-collapse aria-expanded="true">Playback</button></h2>
+      <div class="body">
+        <form id="pb-form" novalidate>
+          <div id="pb-fields" class="pb-scroll">
+            <p id="pb-random-note" class="note" hidden>Random mix is playing, not the choice below. “Play this” replaces the mix with it.</p>
+            <select id="pb-entry" aria-label="What to play"></select>
+            <details id="pb-details" class="note"><summary><span class="more">About this</span> <span id="pb-about"></span></summary></details>
+            <div id="pb-sim" class="pb-grid">
+            <div class="pb-field"><span class="pb-label"><label for="pb-attackers">Attackers</label> <span class="range" id="pb-attackers-range"></span></span>
+              <div class="stepper"><button type="button" data-for="attackers" data-step="-1" aria-label="Fewer attackers">−</button><input id="pb-attackers" type="number" inputmode="numeric" step="any" autocomplete="off"><button type="button" data-for="attackers" data-step="1" aria-label="More attackers">+</button></div></div>
+            <div class="pb-field"><span class="pb-label"><label for="pb-victims">Victims</label> <span class="range" id="pb-victims-range"></span></span>
+              <div class="stepper"><button type="button" data-for="victims" data-step="-1" aria-label="Fewer victims">−</button><input id="pb-victims" type="number" inputmode="numeric" step="any" autocomplete="off"><button type="button" data-for="victims" data-step="1" aria-label="More victims">+</button></div></div>
+            <div class="pb-field"><span class="pb-label"><label for="pb-benign">Benign users</label> <span class="range" id="pb-benign-range"></span></span>
+              <div class="stepper"><button type="button" data-for="benign" data-step="-1" aria-label="Fewer benign users">−</button><input id="pb-benign" type="number" inputmode="numeric" step="any" autocomplete="off"><button type="button" data-for="benign" data-step="1" aria-label="More benign users">+</button></div></div>
+            <div class="pb-field"><span class="pb-label"><label for="pb-rate">Flows per second</label> <span class="range" id="pb-rate-range"></span></span>
+              <div class="stepper"><button type="button" data-for="rate" data-step="-1" aria-label="Fewer flows per second">−</button><input id="pb-rate" type="number" inputmode="numeric" step="any" autocomplete="off"><button type="button" data-for="rate" data-step="1" aria-label="More flows per second">+</button></div></div>
+              <label class="pb-wide">Attack to run <select id="pb-attack"></select></label>
+            </div>
+            <div id="pb-replay" class="pb-grid" hidden>
+              <div class="pb-field"><span class="pb-label"><label for="pb-speed">Speed, times real</label> <span class="range" id="pb-speed-range"></span></span><input id="pb-speed" type="number" step="any" autocomplete="off"></div>
+              <div class="pb-field"><span class="pb-label"><label for="pb-start">Start at, %</label> <span class="range" id="pb-start-range"></span></span><input id="pb-start" type="number" step="any" autocomplete="off"></div>
+            </div>
+            <div id="pb-published" hidden>
+              <table>
+                <thead><tr><th scope="col"><span class="sr-only">Who</span></th><th scope="col">Published</th><th scope="col" id="pb-pub-head">Chosen</th></tr></thead>
+                <tbody id="pb-pub-rows"></tbody>
+              </table>
+              <p id="pb-source" class="note"></p>
+            </div>
+            <p id="pb-note" class="note" hidden></p>
+          </div>
+          <div class="pb-actions">
+            <button type="submit" id="pb-play">Play</button>
+            <button type="button" id="pb-random" aria-pressed="false">Random</button>
+            <button type="button" id="pb-reset" title="Restart from scratch">Reset</button>
+          </div>
+          <p id="pb-status" role="alert"></p>
+          <p id="pb-next" class="note" hidden></p>
+        </form>
+      </div>
+    </section>
+    <section id="panel-sensors" class="panel" data-tab="sensors">
+      <h2><button type="button" data-collapse aria-expanded="true">Sensors <span id="sensor-count" class="count"></span></button></h2>
+      <div class="body" id="sensor-scroll">
+        <p id="sensor-none" class="hint">No sensor has reported. Start one with <code>talos sensor --iface IFACE --out DIR</code>, then <code>talos web --logs DIR</code>.</p>
+        <ul id="sensor-list"></ul>
+      </div>
+    </section>
+    <section id="panel-engine" class="panel" data-tab="sensors">
+      <h2><button type="button" data-collapse aria-expanded="true">Detection engine</button></h2>
+      <div class="body">
+        <p id="verdict-source" class="source-line"></p>
+        <dl class="engine">
+          <dt>Layer 1</dt><dd><span id="engine-l1">unknown</span><span id="engine-l1-note" class="note"></span></dd>
+          <dt>Layer 2</dt><dd><span id="engine-l2">unknown</span><span id="engine-l2-note" class="note"></span></dd>
+        </dl>
+      </div>
+    </section>
+  </aside>
+
+  <main id="view">
+    <canvas id="scene" tabindex="0" role="application" aria-label="3D view of the network" aria-describedby="scene-help"></canvas>
+    <p id="scene-help" class="sr-only">Hosts, sensors and traffic in three dimensions; the same data is in the lists and the flow table. Arrow keys turn the view, Shift with an arrow key moves it, plus and minus zoom, R resets it. Tab leaves the view.</p>
+    <div id="focus-ring" aria-hidden="true"></div>
+    <p id="view-message" hidden></p>
+    <div id="empty" hidden>
+      <h2 id="empty-title">No traffic yet</h2>
+      <p id="empty-text"></p>
+      <p id="empty-commands"><code>talos sensor --iface IFACE --out DIR</code><code>talos web --logs DIR</code></p>
+    </div>
+    <div id="overlay">
+      <ul class="legend" aria-label="Legend">
+        <li><i class="tone-unscored">○</i> Unscored: nobody has judged it, drawn dashed</li>
+        <li><i class="tone-attack">▲</i> <span id="legend-attack">Attack: alert or label, drawn thicker</span></li>
+        <li id="legend-benign"><i class="tone-benign">●</i> Benign: label only</li>
+        <li><i class="tone-sensor">◆</i> Sensor, dashed when stale</li>
+      </ul>
+      <div id="view-buttons">
+        <p id="reset-all-error" role="alert"></p>
+        <p id="pause-note" role="status"></p>
+        <div class="group">
+          <button type="button" id="reset-all" title="Restart playback and clear the picture, selection and filters">Reset all</button>
+          <button type="button" id="pause" title="Stop everything that moves; data keeps arriving">Pause</button>
+        </div>
+        <div class="group">
+          <span id="camera-buttons" role="group" aria-label="Camera">
+            <button type="button" data-camera="left" aria-label="Rotate left" title="Rotate left">⟲</button>
+            <button type="button" data-camera="right" aria-label="Rotate right" title="Rotate right">⟳</button>
+            <button type="button" data-camera="in" aria-label="Zoom in" title="Zoom in">+</button>
+            <button type="button" data-camera="out" aria-label="Zoom out" title="Zoom out">−</button>
+          </span>
+          <button type="button" id="reset">Reset view <kbd>R</kbd></button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <nav id="tabs" aria-label="Panels">
+    <button type="button" data-tab="playback" aria-expanded="false" aria-controls="panel-playback" hidden>Playback</button>
+    <button type="button" data-tab="sensors" aria-expanded="false" aria-controls="panel-sensors">Sensors</button>
+    <button type="button" data-tab="alerts" aria-expanded="false" aria-controls="panel-alerts">Alerts</button>
+    <button type="button" data-tab="details" aria-expanded="false" aria-controls="panel-inspector">Details</button>
+    <button type="button" data-tab="flows" aria-expanded="true" aria-controls="panel-flows">Flows</button>
+  </nav>
+
+  <aside id="right" aria-label="Alerts and details">
+    <section id="panel-alerts" class="panel" data-tab="alerts">
+      <h2><button type="button" data-collapse aria-expanded="true">Alerts <span id="alert-count" class="count"></span></button></h2>
+      <div class="body" id="alert-scroll" tabindex="-1">
+        <p id="alert-none" class="hint">No alerts received. That does not mean the traffic is safe.</p>
+        <ul id="alert-list"></ul>
+      </div>
+    </section>
+    <section id="panel-inspector" class="panel" data-tab="details">
+      <h2><button type="button" data-collapse aria-expanded="true">Details</button></h2>
+      <div class="body" id="inspector-body"></div>
+    </section>
+  </aside>
+
+  <section id="panel-flows" class="panel" data-tab="flows" aria-label="Flows">
+    <div class="toolbar">
+      <h2><button type="button" data-collapse aria-expanded="true">Flows <span id="flow-count" class="count"></span></button></h2>
+      <label>Verdict
+        <select id="f-verdict">
+          <option value="all">All</option>
+          <option value="unscored">Unscored</option>
+          <option value="alert">Alert</option>
+          <option value="labelled_attack">Labelled attack</option>
+          <option value="labelled_benign">Labelled benign</option>
+        </select>
+      </label>
+      <label>Protocol <select id="f-proto"><option value="all">All</option></select></label>
+      <label>Sensor <select id="f-sensor"><option value="all">All</option></select></label>
+      <label class="search"><span class="sr-only">Search flows</span><input id="f-text" type="search" placeholder="Search flows ( / )" title="Any part of a flow. Start with = for one exact address, such as =10.0.0.1" autocomplete="off" spellcheck="false"></label>
+      <button type="button" id="newer" hidden></button>
+      <span class="note">Live flows appear when a connection ends.</span>
+    </div>
+    <div class="body" id="flow-scroll" tabindex="-1">
+      <table>
+        <caption class="sr-only">Flows, newest first. Arrow keys move between rows.</caption>
+        <thead><tr>
+          <th scope="col" class="c-time">Time</th><th scope="col" class="c-src">Source</th><th scope="col" class="c-dst">Destination</th>
+          <th scope="col" class="c-proto">Proto</th><th scope="col" class="c-service">Service</th><th scope="col" class="c-bytes">Bytes</th>
+          <th scope="col" class="c-state">State</th><th scope="col" class="c-verdict">Verdict and its source</th>
+        </tr></thead>
+        <tbody id="flow-rows"></tbody>
+      </table>
+      <p id="flow-empty" class="hint" hidden></p>
+    </div>
+  </section>
+  <p id="announce" class="sr-only" aria-live="polite"></p>
+</div>
+</body>
+</html>

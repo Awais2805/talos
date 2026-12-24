@@ -1,8 +1,6 @@
 # Talos
 **A research project for cross-domain network intrusion detection.**
 
-**stalled pending hardware access**
-
 Talos exists to answer one question: _does training a model on domain diverse network flows increase and reinforce cross-domain generalisation given consistent features format across datasets?_
 
 **Premise**
@@ -362,6 +360,22 @@ eval "$(aws configure export-credentials --format env)"
 | `make eda-all` | Profile every dataset, rebuild all reports once at the end |
 | `make eda-compare` | Rebuild comparisons from existing profiles (no lake access required) |
 | `make eda-render` | Rebuild the HTML from existing JSON |
+
+### Web client
+
+A local page showing traffic in 3D and which networks the sensors are watching. Talos has no detection engine yet, so verdicts come only from Suricata alerts, lake labels or, in a simulation, the simulation itself; everything else shows as unscored.
+
+```bash
+pip install -e ".[web]"
+talos web                                     # simulated traffic, badged as such
+talos web --scenario setup:cic-ids-2017 --attackers 4 --victims 8 --benign 25
+talos web --random                            # random mixes, a new one every 45 s
+talos sensor --iface IFACE --out DIR          # live Zeek in Docker; add --suricata --rules FILE for alerts
+talos web --logs DIR                          # watch that sensor (repeat --logs for more)
+talos web --conn-log FILE --speed 10          # replay a Zeek conn log
+```
+
+Opens on http://127.0.0.1:8787, this machine only by default. The Playback panel switches between simulations, dataset setups (simulated from the published attack schedules) and real datasets in your lake, sets the number of attackers, victims and benign users, plays random mixes, and resets everything to scratch. Running it as a service: [`docs/web-client-operations.md`](docs/web-client-operations.md). Details and interfaces: [`docs/web-client.md`](docs/web-client.md). Browser tests: [`tests/web_e2e`](tests/web_e2e/README.md).
 
 ## Prior results
 

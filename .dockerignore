@@ -1,0 +1,12 @@
+# Allow-list: only what the wheel is built from (deploy/web/Dockerfile).
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/*.pem
+**/*.key
+**/.env*

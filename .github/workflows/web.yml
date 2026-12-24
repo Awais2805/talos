@@ -1,0 +1,90 @@
+name: web client
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "src/talos/**"
+      - "tests/web/**"
+      - "tests/web_js/**"
+      - "tests/web_e2e/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/web.yml"
+  pull_request:
+    paths:
+      - "src/talos/**"
+      - "tests/web/**"
+      - "tests/web_js/**"
+      - "tests/web_e2e/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/web.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      # --frozen: versions from uv.lock (duckdb 2.x breaks existing Talos code).
+      - run: uv sync --frozen --extra dev --extra web
+      - run: uv run --no-sync pytest -p no:cacheprovider tests/web
+
+  javascript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - run: node --test tests/web_js/*.test.js
+
+  browser:
+    # The runner's installed Google Chrome is used; nothing downloads a browser.
+    # lab.test.mjs and the sensor's lab test skip: the Zeek image is not pulled.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: tests/web_e2e/package-lock.json
+      - run: uv sync --frozen --extra web
+      - run: npm ci
+        working-directory: tests/web_e2e
+      # Every file, one at a time: `npm test` lists files by hand and can miss one.
+      - run: node --test --test-concurrency=1 *.test.mjs
+        working-directory: tests/web_e2e
+        env:
+          TALOS_PYTHON: ${{ github.workspace }}/.venv/bin/python

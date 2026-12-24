@@ -44,9 +44,18 @@ cl = [
     "scikit-learn>=1.5",
 ]
 
+# `talos web`, the browser client.
+web = [
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+]
+
 # Developer/test dependencies.
 dev = [
     "pytest>=8.0",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+    "httpx>=0.27",
 ]
 
 [project.scripts]
@@ -62,6 +71,7 @@ where = ["src"]
 "talos.data.labelling.schedule" = ["manifests/*.yaml", "method.yaml"]
 "talos.data.labelling.behavioural" = ["pools/*.yaml", "*/method.yaml"]
 "talos.data.labelling.fusion" = ["*/method.yaml"]
+"talos.web" = ["static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

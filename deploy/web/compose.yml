@@ -1,0 +1,66 @@
+# The web client only. `talos sensor` starts containers itself, so it runs on the
+# host: putting it here would mean handing this stack the Docker socket.
+#
+#   TALOS_LOGS=/var/lib/talos/logs TALOS_TOKEN_FILE=$PWD/token \
+#   TALOS_UID=$(id -u) TALOS_GID=$(id -g) \
+#   docker compose -f deploy/web/compose.yml up -d --build
+#
+# TALOS_PORT changes the published port (default 8787). Containers on this
+# project's network reach the client as http://web:8787; to scrape /metrics send
+# `Authorization: Bearer <token>`. TALOS_PUBLIC_HOST is the DNS name of a reverse
+# proxy in front, and TALOS_MEM the memory limit (default 256m; large replays need
+# more). See docs/web-client-operations.md.
+name: talos-web
+
+services:
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/web/Dockerfile
+    image: talos-web:0.1.0
+    # --public-host: the Host names accepted besides loopback.
+    command:
+      - --logs
+      - /logs
+      - --host
+      - 0.0.0.0
+      - --allow-remote
+      - --token-file
+      - /run/secrets/talos_token
+      - --public-host
+      - web
+      - --public-host
+      - ${TALOS_PUBLIC_HOST:-web}
+    # Must be able to read the logs and the token file. Never 0.
+    user: "${TALOS_UID:?set TALOS_UID}:${TALOS_GID:?set TALOS_GID}"
+    ports:
+      - "127.0.0.1:${TALOS_PORT:-8787}:8787"
+    volumes:
+      - type: bind
+        source: ${TALOS_LOGS:?set TALOS_LOGS to the sensor log directory}
+        target: /logs
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets:
+      - talos_token
+    read_only: true
+    # A replay spills to /tmp and fails without it. Counts against mem_limit.
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${TALOS_MEM:-256m}
+    memswap_limit: ${TALOS_MEM:-256m}
+    cpus: 1.0
+    pids_limit: 64
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+secrets:
+  talos_token:
+    file: ${TALOS_TOKEN_FILE:?set TALOS_TOKEN_FILE}

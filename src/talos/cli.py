@@ -14,6 +14,8 @@
     talos eda             profile one dataset -> reports
     talos compare         rebuild comparisons from existing profiles
     talos render          rebuild HTML from existing JSON
+    talos web             show traffic and sensors in the browser (demo by default)
+    talos sensor          run Zeek (and optionally Suricata) on an interface
 
 Stage commands forward unrecognised flags to the underlying module, so anything
 the module accepts still works: `talos eda --dataset X --threads 8`.
@@ -1018,6 +1020,11 @@ def build_parser() -> argparse.ArgumentParser:
                    "rates, or a verdict on which UTC offset a capture used",
                    add_help=False)
 
+    sub.add_parser("web", help="show traffic and sensors in the browser",
+                   add_help=False)
+    sub.add_parser("sensor", help="run Zeek and optionally Suricata on an interface",
+                   add_help=False)
+
     for name in ("discover", "eda", "compare", "render"):
         sub.add_parser(name, help=f"run the {name} stage", add_help=False)
 
@@ -1058,6 +1065,12 @@ def main(argv=None) -> int:
             return cmd_convert(args, extra)
         if args.cmd == "label":
             return cmd_label(args, extra)
+        if args.cmd == "web":
+            from talos.web.cli import main as web_main
+            return web_main(extra, config_path=args.config)
+        if args.cmd == "sensor":
+            from talos.web.sensor import main as sensor_main
+            return sensor_main(extra, config_path=args.config)
         if args.cmd in STAGES:
             if args.config:
                 extra = ["--config", args.config, *extra]

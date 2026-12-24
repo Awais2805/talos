@@ -1,0 +1,29 @@
+{
+  "name": "talos-web-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests for the Talos web client. Uses the installed Chrome; downloads no browser.",
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "scripts": {
+    "test": "node demo.test.mjs && node live.test.mjs && node interact.test.mjs && node load.test.mjs && node lab.test.mjs && node playback-catalogue.test.mjs && node playback-setups.test.mjs && node playback-controls.test.mjs && node playback-reset.test.mjs && node playback-sync.test.mjs && node playback-live.test.mjs && node playback-random.test.mjs && node playback-replay.test.mjs && node spacing.test.mjs && node remote.test.mjs && node a11y.test.mjs && node controls.test.mjs",
+    "test:demo": "node demo.test.mjs",
+    "test:live": "node live.test.mjs",
+    "test:interact": "node interact.test.mjs",
+    "test:load": "node load.test.mjs",
+    "test:lab": "node lab.test.mjs",
+    "test:playback-catalogue": "node playback-catalogue.test.mjs",
+    "test:playback-setups": "node playback-setups.test.mjs",
+    "test:playback-controls": "node playback-controls.test.mjs",
+    "test:playback-reset": "node playback-reset.test.mjs",
+    "test:playback-sync": "node playback-sync.test.mjs",
+    "test:playback-live": "node playback-live.test.mjs",
+    "test:playback-random": "node playback-random.test.mjs",
+    "test:playback-replay": "node playback-replay.test.mjs",
+    "test:spacing": "node spacing.test.mjs",
+    "test:remote": "node remote.test.mjs",
+    "test:a11y": "node a11y.test.mjs",
+    "test:controls": "node controls.test.mjs"
+  }
+}

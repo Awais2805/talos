@@ -1,0 +1,64 @@
+# `talos sensor`: Zeek (and Suricata) in containers on one interface.
+#
+# WARNING: membership of the docker group is root on this machine. The hardening
+# below limits this Python process, not what it can ask Docker to do.
+[Unit]
+Description=Talos sensor
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User=talos-sensor
+Group=talos
+SupplementaryGroups=docker
+# TALOS_IFACE=eth0 (required), TALOS_SENSOR_ARGS=--suricata --rules /etc/talos/talos.rules
+EnvironmentFile=/etc/talos/sensor.env
+ExecStart=/opt/talos/bin/talos sensor --iface ${TALOS_IFACE} --out /var/lib/talos/logs $TALOS_SENSOR_ARGS
+StateDirectory=talos talos/logs
+StateDirectoryMode=0750
+RuntimeDirectory=talos-sensor
+WorkingDirectory=/var/lib/talos
+# Suricata's config is copied here and mounted into its container, so the Docker
+# daemon must see it: not the private /tmp.
+Environment=TMPDIR=%t/talos-sensor HOME=%t/talos-sensor
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Signal only Python; it stops its own containers.
+KillMode=mixed
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=10
+
+UMask=0027
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# `ip addr` drops its own capabilities and exits silently if it cannot.
+SystemCallFilter=capset
+SystemCallErrorNumber=EPERM
+RemoveIPC=yes
+
+[Install]
+WantedBy=multi-user.target

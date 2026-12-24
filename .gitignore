@@ -33,3 +33,6 @@ venv/
 # DuckDB temp spill
 .tmp/
 talos_duckdb
+
+# --- Node (browser tests only) ---
+node_modules/
