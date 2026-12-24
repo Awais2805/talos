@@ -14,6 +14,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from talos.common.provenance import ProvMeta, ProvenanceService, composite_sha
+from talos.data.feature.featureset import DEFAULT_FEATURES, FeatureSetLoader
 from talos.data.labelling.base import (
     FUSED, LABELLERS, LabellingError, LabellingMethod, refuse_stale_output,
     verify_schema,
@@ -21,6 +22,7 @@ from talos.data.labelling.base import (
 from talos.data.labelling.behavioural.base import CERTAIN, UNCERTAIN, labelling_columns
 from talos.data.labelling.fusion.confident import ConfidentLearning, NoiseReport
 from talos.data.labelling.taxonomy import BENIGN
+from talos.parts.mlp import torch_available
 
 
 class FusionError(LabellingError):
@@ -95,11 +97,15 @@ class FusedLabeller(LabellingMethod):
     extras: ClassVar[tuple[str, ...]] = ("branches_agreed", "label_margin")
 
     def __init__(self, cfg, lake=None, spec=None, allow_untrained: bool = False,
-                 skip_audit_gate: bool = False, **kwargs):
+                 skip_audit_gate: bool = False,
+                 allow_placeholder_features: bool = False, **kwargs):
         # `skip_audit_gate` accepted and unused: fusion reconciles two already-
         # written tables, it does not fine-tune, so it has no D_s to gate.
         super().__init__(cfg, lake, spec=spec, allow_untrained=allow_untrained,
                          skip_audit_gate=skip_audit_gate)
+        #: Separate from `allow_untrained`: these weights come from a model that
+        #: did train, on columns nobody measured.
+        self.allow_placeholder_features = allow_placeholder_features
         self.settings = dict(spec.settings) if spec else {}
         self.space = spec.label_space if spec else None
         if self.space is None:
@@ -116,7 +122,17 @@ class FusedLabeller(LabellingMethod):
     # ------------------------------------------------------------ provenance
 
     def inputs(self, dataset: str) -> tuple:
-        return self.spec.inputs() if self.spec else ()
+        """The declaration, and the feature set the noise estimate reads.
+
+        Re-screening changes which columns the probe trains on and so every
+        `label_weight`; unhashed, the stale-output check could not see it.
+        """
+        base = self.spec.inputs() if self.spec else ()
+        if not self.settings.get("confident_learning", True):
+            return base
+        features = FeatureSetLoader().load(
+            self.settings.get("features", DEFAULT_FEATURES))
+        return (*base, features.path)
 
     def method_sha(self, dataset: str) -> str:
         """Covers this declaration; the branches carry their own on every row."""
@@ -291,14 +307,16 @@ class FusedLabeller(LabellingMethod):
         values, noise = learner.weights(probabilities, labels)
         report.noise = noise
 
-        duck.sql("CREATE OR REPLACE TEMP TABLE weights (uid VARCHAR, w DOUBLE)")
+        # Registered arrays, not `executemany`: see `_predict_into` on why.
         # The uids come back from the SAME scan that produced the probabilities.
         # Re-querying them and zipping positionally would rely on two scans
         # agreeing on order, and a duplicate uid would misassign every weight
         # after it -- silently, since the join still succeeds.
-        duck.con.executemany(
-            "INSERT INTO weights VALUES (?, ?)",
-            [(str(uid), float(w)) for uid, w in zip(uids, values)])
+        duck.con.register("weights_buf", {
+            "uid": np.array([str(uid) for uid in uids], dtype=object),
+            "w": np.asarray(values, dtype=np.float64)})
+        duck.sql("CREATE OR REPLACE TEMP TABLE weights AS SELECT * FROM weights_buf")
+        duck.con.unregister("weights_buf")
         return True
 
     def _probabilities(self, duck, report: FusionReport):
@@ -310,12 +328,29 @@ class FusedLabeller(LabellingMethod):
         """
         from talos.data.labelling.fusion.probe import OutOfSampleProbe
         try:
-            return OutOfSampleProbe(self, self.space, self.settings).run(duck, report)
+            probe = OutOfSampleProbe(self, self.space, self.settings)
+            # Only where a model will train; without torch nothing does.
+            if torch_available() and probe.features.is_placeholder:
+                self._check_placeholder(probe.features.name, report)
+            return probe.run(duck, report)
+        except FusionError:
+            raise                       # a refusal `allow_untrained` cannot waive
         except LabellingError as exc:
             if not self.allow_untrained:
                 raise
             report.warnings += (f"{exc} label_weight is NULL for every row.",)
             return None, None, None
+
+    def _check_placeholder(self, name: str, report: FusionReport) -> None:
+        """Constants measured on synthetic data must not weigh real labels."""
+        message = (f"feature set {name!r} is a placeholder (`measured_on: "
+                   f"synthetic`): its screen and scaling were not measured on "
+                   f"real traffic.")
+        if not self.allow_placeholder_features:
+            raise FusionError(
+                f"{message} Run `talos screen` on real data, or pass "
+                f"allow_placeholder_features=True.")
+        report.warnings += (message,)
 
     # ----------------------------------------------------------- the writing
 
