@@ -53,10 +53,10 @@ def small_models(monkeypatch):
 
 
 def table(lake: Path, dataset: str, benign: int, dos: int = 300, *, rows_of=None,
-          attempts: int = 0):
+          attempts: int = 0, method: str = "schedule"):
     """A labelled table: `benign` + `dos` flows spread over ten time blocks."""
     space = get_extractor("zeek").feature_space
-    path = lake / "sources/datasets/labelled" / space / "schedule" / dataset / "conn.parquet"
+    path = lake / "sources/datasets/labelled" / space / method / dataset / "conn.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
     name = rows_of or dataset
     con = duckdb.connect(config={"threads": 1})
@@ -66,7 +66,7 @@ def table(lake: Path, dataset: str, benign: int, dos: int = 300, *, rows_of=None
                      CASE WHEN i < {benign} THEN 'benign' ELSE 'dos' END AS label_class,
                      i < {benign + attempts} AND i >= {benign} AS attempted,
                      'certain' AS label_quality, 'matched' AS label_source,
-                     'schedule' AS label_method, NULL::DOUBLE AS label_weight,
+                     '{method}' AS label_method, NULL::DOUBLE AS label_weight,
                      CASE WHEN i < {benign} THEN 1.0 + i % 7 ELSE 0.01 END AS duration,
                      CASE WHEN i < {benign} THEN 100.0 + i % 90
                           ELSE 50000.0 + i % 90 END AS orig_ip_bytes,
@@ -257,6 +257,41 @@ def test_the_cli_hands_telemetry_to_its_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "talos.data.ingestion.telemetry", module)
     assert cli.main(["--config", "c.yml", "telemetry", "import", "--from", "d"]) == 3
     assert seen == [(["import", "--from", "d"], "c.yml")]
+
+
+def test_mixed_label_methods_are_recorded_and_admitted(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs, "git_state", lambda *a, **k: ("abc123", False))
+    lake, cfg, spec = world(tmp_path, title="toy protocol v1")
+    declared = spec.path.read_text().replace(
+        "net-b: {role: train}", "net-b: {role: train, labels: netem}")
+    spec.path.write_text(declared)
+    spec = ExperimentLoader().load(str(spec.path))
+    table(lake, "net-a", 900)
+    table(lake, "net-b", 900, method="netem")
+    table(lake, "net-c", 600)
+
+    report = run_experiment(spec, cfg, runs_root=tmp_path / "runs")
+
+    methods = {"net-a": "schedule", "net-b": "netem", "net-c": "schedule"}
+    assert report.dataset_labels == methods and report.canonical["rows"] == 3300
+    text = report.summary()
+    assert "MIXED LABEL METHODS" in text and "net-b netem" in text
+    records = {r["split"]: json.loads((Path(r["path"]) / "record.json").read_text())
+               for r in report.results if r["kind"] == "xgboost"}
+    assert records["net-c/pooled"]["labels"] == "mixed"
+    assert records["net-c/pooled"]["dataset_labels"] == methods
+    assert records["net-c/single:net-a"]["labels"] == "schedule"
+
+    # Admitted one by one through the CLI, the ledger finds every domain.
+    args = ["--config", str(_config(tmp_path, lake)), "admit",
+            "--experiment", str(spec.path)]
+    for dataset, other in (("net-a", "net-b"), ("net-b", "net-c"), ("net-c", "net-a")):
+        assert cli.main([*args, "--dataset", dataset, "--reference", other]) == 0
+    ledger = spec.path.parent / "ledger.md"
+    filed = run_module._write_ledger(ledger, report, False, cfg.reports / "admission")
+    assert filed["refused"] is None and filed["rows_from_runs"] == 10
+    assert "labels MIXED net-a=schedule net-b=netem" in ledger.read_text()
+    assert cli.main([*args, "--dataset", "net-b", "--method", "netem"]) == 2
 
 
 def test_no_pass_or_fail_where_the_target_fpr_is_unknown():

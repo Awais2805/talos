@@ -63,15 +63,18 @@ class Loaded:
     missing: dict[str, str]
 
 
-def load_frame(cfg: Config, datasets: list[str], *, labels: str, features: FeatureSet,
+def load_frame(cfg: Config, datasets: list[str], *,
+               labels: str | Mapping[str, str], features: FeatureSet,
                feature_space: str, cap_per_family: int | None = None,
                keep_attempts: bool = False) -> Loaded:
-    """The labelled tables of `datasets` under method `labels`, as one frame."""
+    """The labelled tables of `datasets` as one frame. `labels` is one method
+    for all of them, or dataset -> method."""
     lake = cfg.lake()
     duck = lake.duck
+    methods = {d: labels if isinstance(labels, str) else labels[d] for d in datasets}
     sources, missing = {}, {}
     for dataset in datasets:
-        uri = lake.uri("labelled", dataset=dataset, method=labels,
+        uri = lake.uri("labelled", dataset=dataset, method=methods[dataset],
                        feature_space=feature_space, source=cfg.source_of(dataset),
                        rel="conn.parquet")
         if not lake.exists(uri):
@@ -85,7 +88,9 @@ def load_frame(cfg: Config, datasets: list[str], *, labels: str, features: Featu
 
     relation, report = build_canonical(duck, list(sources.values()), features,
                                        cap_per_family=cap_per_family,
-                                       keep_attempts=keep_attempts, label_method=labels)
+                                       keep_attempts=keep_attempts,
+                                       label_method={uri: methods[d]
+                                                     for d, uri in sources.items()})
     for dataset in sources:
         if not report.kept.get(dataset):
             why = ", ".join(f"{reason} {n}" for reason, n in
@@ -144,6 +149,7 @@ def _check_pools(spec: ExperimentSpec, labels: str) -> None:
 class ExperimentReport:
     experiment: str
     experiment_sha: str
+    #: The experiment-wide method; `dataset_labels` says what each one used.
     labels: str
     feature_set: str
     feature_set_sha: str
@@ -155,6 +161,8 @@ class ExperimentReport:
     score_only: dict[str, list[str]] = field(default_factory=dict)
     track: str = TRACK
     domain_balance: str = "equal"
+    #: dataset -> label method, for every dataset that contributed rows.
+    dataset_labels: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     #: Test domain -> why it says nothing about pooled versus single.
     uninformative: dict[str, str] = field(default_factory=dict)
@@ -170,7 +178,7 @@ class ExperimentReport:
     def summary(self) -> str:
         lines = [f"experiment    {self.experiment}  sha {self.experiment_sha}",
                  f"track         {self.track} (track 2, local-benign, is not implemented)",
-                 f"labels        {self.labels}",
+                 f"labels        {_labels_line(self.dataset_labels) or self.labels}",
                  f"balance       domain_balance {self.domain_balance}",
                  f"features      {self.feature_set}  sha {self.feature_set_sha}",
                  f"data          {self.data_hash}  {self.canonical['rows']:,} rows"]
@@ -220,6 +228,13 @@ class ExperimentReport:
             if self.ledger["refused"]:
                 lines.append(f"!! ledger refused: {self.ledger['refused']}")
         return "\n".join(lines)
+
+
+def _labels_line(methods: Mapping[str, str]) -> str:
+    """The one method all datasets share, else each dataset's; "" for none."""
+    if len(set(methods.values())) < 2:
+        return next(iter(methods.values()), "")
+    return ", ".join(f"{d} {m}" for d, m in sorted(methods.items()))
 
 
 def _number(value, form: str = ".4f") -> str:
@@ -297,15 +312,17 @@ def run_experiment(spec: ExperimentSpec, cfg: Config, *,
 
     train = spec.datasets_with_role("train")
     require_trainable(spec, train)
-    _check_pools(spec, spec.labels)
     tested = sorted(train + spec.datasets_with_role("holdout"))
+    methods = {d: spec.labels_for(d) for d in tested}
+    for method in sorted(set(methods.values())):
+        _check_pools(spec, method)
     limits = _score_only(spec)
 
     if spec.lake:
         cfg.root = zones.normalise_root(spec.lake)
     feature_space = feature_space or get_extractor(
         spec.extractor, **cfg.doc.get(spec.extractor, {})).feature_space
-    loaded = load_frame(cfg, tested, labels=spec.labels, features=feature_set,
+    loaded = load_frame(cfg, tested, labels=methods, features=feature_set,
                         feature_space=feature_space, cap_per_family=cap_per_family,
                         keep_attempts=keep_attempts)
     frame = loaded.frame
@@ -330,7 +347,13 @@ def run_experiment(spec: ExperimentSpec, cfg: Config, *,
         experiment=spec.name, experiment_sha=spec.sha, labels=spec.labels,
         feature_set=feature_set.name, feature_set_sha=str(feature_set.sha),
         data_hash=data_hash(frame), canonical=loaded.canonical, missing=loaded.missing,
-        score_only=limits, domain_balance=balance)
+        score_only=limits, domain_balance=balance,
+        dataset_labels={d: methods[d] for d in sorted(present)})
+    if len(set(report.dataset_labels.values())) > 1:
+        report.warnings.append(
+            f"MIXED LABEL METHODS ({_labels_line(report.dataset_labels)}): a "
+            f"difference between domains may come from how they were labelled, "
+            f"not from the network")
     domain_hashes = {d: data_hash(frame.take(frame.domain == d))
                      for d in sorted(present)}
     report.warnings += [f"NO ROWS for {d} (role {spec.role(d)}): {why}"
@@ -414,13 +437,16 @@ def run_experiment(spec: ExperimentSpec, cfg: Config, *,
                 if key == AT_1:
                     evaluated[kind, split.name] = result
 
+            used = {d: methods[d] for d in (*split.train_domains, split.test_domain)}
             path = save_run(root, model, {
                 "protocol": protocol, "experiment_sha": spec.sha,
                 "data_hash": report.data_hash, "feature_set_sha": report.feature_set_sha,
                 "split": split.name, "train_domains": list(split.train_domains),
                 "test_domain": split.test_domain, "seed": seed, "track": TRACK,
                 "metrics": row["metrics"], "unavailable": row["unavailable"],
-                "feature_set": report.feature_set, "labels": spec.labels,
+                "feature_set": report.feature_set, "dataset_labels": used,
+                "labels": (next(iter(used.values())) if len(set(used.values())) == 1
+                           else "mixed"),
                 "cap_per_family": cap_per_family, "capped": capped,
                 "placeholder_override": feature_set.is_placeholder,
                 "keep_attempts": keep_attempts, "domain_balance": balance,

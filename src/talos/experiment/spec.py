@@ -45,6 +45,11 @@ class ExperimentSpec:
         """
         return (self.datasets.get(dataset) or {}).get("role", UNASSIGNED)
 
+    def labels_for(self, dataset: str) -> str:
+        """The labelling method whose table this dataset is read from: its own
+        `labels`, else the experiment's."""
+        return (self.datasets.get(dataset) or {}).get("labels", self.labels)
+
     def datasets_with_role(self, role: Role) -> list[str]:
         return sorted(d for d in self.datasets if self.role(d) == role)
 
@@ -70,7 +75,9 @@ class ExperimentSpec:
             "datasets:",
         ]
         for name in sorted(self.datasets):
-            lines.append(f"  {name:<16} {self.role(name)}")
+            own = self.labels_for(name)
+            lines.append(f"  {name:<16} {self.role(name)}"
+                         + (f"  labels {own}" if own != self.labels else ""))
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -79,5 +86,6 @@ class ExperimentSpec:
             "extractor": self.extractor,
             "labels": self.labels,
             "training": {"domain_balance": self.domain_balance},
-            "datasets": {d: {"role": self.role(d)} for d in sorted(self.datasets)},
+            "datasets": {d: {"role": self.role(d), "labels": self.labels_for(d)}
+                         for d in sorted(self.datasets)},
         }

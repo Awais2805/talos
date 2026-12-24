@@ -36,7 +36,7 @@ AT_1, AT_01 = "0.01", "0.001"
 #: What flatters a number if left out, so a ledger row has to say it.
 _FILED = ("labels", "feature_set", "cap_per_family", "capped",
           "placeholder_override", "keep_attempts", "domain_data_hashes",
-          "domain_balance")
+          "domain_balance", "dataset_labels")
 
 _REQUIRED = ("protocol", "experiment_sha", "data_hash", "feature_set_sha", "split",
              "train_domains", "test_domain", "seed", "track", "metrics")
@@ -147,7 +147,7 @@ def save_run(root: str | Path, model, record: dict) -> Path:
         "track", "model")}
     inputs.update({k: full.get(k) for k in (
         "labels", "cap_per_family", "placeholder_override", "keep_attempts",
-        "domain_balance")})
+        "domain_balance", "dataset_labels")})
     full["run_id"] = digest(_dump(inputs).encode())
     path = root / full["run_id"]
 
@@ -251,7 +251,11 @@ def _require_admitted(record: dict, directory: str | Path | None) -> None:
 
 def _marks(record: dict) -> list[str]:
     cap = record["cap_per_family"]
-    marks = [f"labels {record['labels']}", f"features {record['feature_set']}",
+    labels = record["labels"]
+    if len(set(record["dataset_labels"].values())) > 1:
+        labels = "MIXED " + " ".join(
+            f"{d}={m}" for d, m in sorted(record["dataset_labels"].items()))
+    marks = [f"labels {labels}", f"features {record['feature_set']}",
              "attempts KEPT" if record["keep_attempts"] else "attempts excluded",
              f"domain balance {record['domain_balance']}"]
     if record["capped"]:

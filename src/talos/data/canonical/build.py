@@ -13,6 +13,7 @@ import itertools
 import re
 import sys
 from dataclasses import asdict, dataclass, field
+from typing import Mapping
 
 import numpy as np
 
@@ -40,6 +41,8 @@ _FORBIDDEN = frozenset(CORE_COLUMNS) | {
     "uid", "ts", "id", "id.orig_h", "id.resp_h", "id.orig_p", "id.resp_p",
     "orig_h", "resp_h", "orig_p", "resp_p", "rule_id", "quarantine_reason",
     "label_executed", "label_raw",
+    # Imported telemetry carries these: how a row was sampled and who sent it.
+    "sample_rate", "stratum", "contributor", "batch_id",
     # COLUMNS(...) can read any of the above without naming it.
     "columns",
 }
@@ -139,7 +142,8 @@ def _ts_sql(kind: str) -> str:
 def build_canonical(duck, sources: list[str], features: FeatureSet, *,
                     exclude=("out-of-space", "uncertain"),
                     cap_per_family: int | None = None,
-                    keep_attempts: bool = False, label_method: str | None = None):
+                    keep_attempts: bool = False,
+                    label_method: str | Mapping[str, str] | None = None):
     """`(relation, CanonicalReport)` over labelled parquet paths or globs.
 
     Columns are `METADATA` then the vectoriser's, for `features.active()`. The
@@ -150,7 +154,8 @@ def build_canonical(duck, sources: list[str], features: FeatureSet, *,
     A row with `label_executed` false is an attempt, not an attack (see the
     default taxonomy), and is left out unless `keep_attempts`. NULL, or no such
     column, is not false. With `label_method`, a table labelled by any other
-    method is refused.
+    method is refused; a mapping names the method of each source, keyed by the
+    strings in `sources`, and must name every one.
     """
     if not sources:
         raise CanonicalError("no labelled sources to build from")
@@ -170,13 +175,18 @@ def build_canonical(duck, sources: list[str], features: FeatureSet, *,
         if missing:
             raise CanonicalError(f"{source} has no column {', '.join(missing)}; "
                                  f"it is not a labelled table")
-        if label_method is not None:
+        method = label_method
+        if isinstance(label_method, Mapping):
+            if source not in label_method:
+                raise CanonicalError(f"no label method given for {source}")
+            method = label_method[source]
+        if method is not None:
             others = [str(r[0]) for r in duck.sql(
                 f"SELECT DISTINCT label_method FROM read_parquet({_text(source)}) "
-                f"WHERE label_method IS DISTINCT FROM {_text(label_method)}")]
+                f"WHERE label_method IS DISTINCT FROM {_text(method)}")]
             if others:
                 raise CanonicalError(
-                    f"{source} was asked for as {label_method!r} labels but holds "
+                    f"{source} was asked for as {method!r} labels but holds "
                     f"label_method {', '.join(sorted(others))}")
         try:
             duck.sql(f"SELECT {probe} FROM read_parquet({_text(source)}) LIMIT 0")

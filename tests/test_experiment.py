@@ -123,6 +123,26 @@ def test_an_unknown_experiment_says_what_is_available(tmp_path):
         loader.load("nope")
 
 
+# ------------------------------------------------------------- label methods
+
+def test_a_dataset_may_name_its_own_label_method(tmp_path):
+    body = MINIMAL.replace("b: {role: train}", "b: {role: train, labels: netem}")
+    spec = write(tmp_path, body).load("toy")
+    assert [spec.labels_for(d) for d in ("a", "b", "never-mentioned")] == [
+        "schedule", "netem", "schedule"]
+    assert spec.to_dict()["datasets"]["b"] == {"role": "train", "labels": "netem"}
+    assert "labels netem" in spec.describe()
+
+
+@pytest.mark.parametrize("labels, why", [("a/b", "b: labels .*path separator"),
+                                         ("null", "b: labels must name"),
+                                         ("[netem]", "b: labels must name")])
+def test_a_bad_dataset_label_method_is_refused(tmp_path, labels, why):
+    body = MINIMAL.replace("b: {role: train}", f"b: {{role: train, labels: {labels}}}")
+    with pytest.raises(ExperimentError, match=why):
+        write(tmp_path, body).load("toy")
+
+
 # ------------------------------------------------------------------ training
 
 def test_domain_balance_defaults_to_equal_and_can_be_declared(tmp_path):

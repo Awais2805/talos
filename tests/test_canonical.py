@@ -162,3 +162,23 @@ def test_a_source_lacking_a_feature_column_is_refused(tmp_path, duck):
     bad = write(tmp_path / "b.parquet", {}, drop=("history",))
     with pytest.raises(CanonicalError, match="cannot supply"):
         build_canonical(duck, [good, bad], FEATURES)
+
+
+def test_each_source_may_name_its_own_label_method(tmp_path, duck):
+    a = write(tmp_path / "a.parquet", dict(uid="x"))
+    b = write(tmp_path / "b.parquet", dict(uid="y", dataset="b", label_method="netem"))
+    _, report = build_canonical(duck, [a, b], FEATURES,
+                                label_method={a: "schedule", b: "netem"})
+    assert report.rows == 2
+    with pytest.raises(CanonicalError, match="asked for as 'netem'"):
+        build_canonical(duck, [a, b], FEATURES, label_method={a: "netem", b: "netem"})
+    with pytest.raises(CanonicalError, match="no label method given"):
+        build_canonical(duck, [a, b], FEATURES, label_method={a: "schedule"})
+
+
+@pytest.mark.parametrize("column", ["sample_rate", "stratum", "contributor", "batch_id"])
+def test_telemetry_bookkeeping_can_never_be_a_feature(tmp_path, duck, column):
+    leaky = replace(FEATURES, numeric=(*FEATURES.numeric, Numeric("leak", column)))
+    path = write(tmp_path / "a.parquet", dict(uid="x"))
+    with pytest.raises(CanonicalError, match=column):
+        build_canonical(duck, [path], leaky)

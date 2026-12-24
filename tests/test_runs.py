@@ -57,6 +57,7 @@ def record(tmp_path, title="# XDG protocol v1 (locked)", **change):
             "feature_set": "conn-portable", "cap_per_family": None, "capped": False,
             "placeholder_override": False, "keep_attempts": False,
             "domain_balance": "equal",
+            "dataset_labels": {"d1": "schedule", "d2": "schedule", "d3": "schedule"},
             "domain_data_hashes": {"d1": "h1", "d2": "h2", "d3": "h3"}, **change}
 
 
@@ -229,6 +230,10 @@ def test_rows_say_what_would_flatter_them(tmp_path, clean):
     assert "labels schedule, features conn-portable, attempts excluded" in plain
     assert "domain balance equal" in plain
     assert "CAPPED" not in plain and "PLACEHOLDER" not in plain
+    append_ledger(path, saved(tmp_path, seed=3, labels="mixed", dataset_labels={
+        "d1": "netem", "d2": "schedule", "d3": "schedule"}), provisional=True)
+    mixed = runs._cells(path.read_text().splitlines()[-1])[4]
+    assert "labels MIXED d1=netem d2=schedule d3=schedule" in mixed
     for mark in ("attempts KEPT", "CAPPED at 500", "PLACEHOLDER FEATURES"):
         assert mark in marked
 
