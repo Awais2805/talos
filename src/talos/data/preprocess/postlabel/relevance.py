@@ -322,6 +322,9 @@ def emit_declaration(report: RelevanceReport, base, name: str) -> str:
     set); that annotation survives untouched here, since `annotate_declaration`
     only ever adds this stage's own block. A training pipeline reading the
     result sees both stages' marks and can apply either policy, or its own.
+
+    `measured_on` is left as the base has it: it describes where the constants
+    and screen verdicts came from, which this stage does not re-measure.
     """
     from talos.data.preprocess.prelabel.screen import annotate_declaration
 

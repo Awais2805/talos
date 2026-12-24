@@ -297,6 +297,10 @@ class Residual:
         return (xp.log1p(abs(self.value)) ** 2).sum() / self.n_applicable
 
 
+#: Standardised columns come back from `undo` as almost, not exactly, zero.
+ZERO_DIVISOR = 1e-6
+
+
 def residuals(X, spec: ColumnSpec, xp=np, mask_from=None) -> dict[str, Residual]:
     """Departure from each declared constraint, in ORIGINAL units.
 
@@ -331,7 +335,11 @@ def residuals(X, spec: ColumnSpec, xp=np, mask_from=None) -> dict[str, Residual]
                 applicable = applicable & (truth[:, indicator] == 0.0)
 
         if form == RATIO:
-            applicable = applicable & (right != 0)
+            # Whether the denominator is zero is a fact about the input as well: a
+            # decoder never emits an exact 0, so asking the reconstruction would
+            # score every row whose relation is undefined.
+            divisor = spec.undo(operands[1], truth[:, operands[1]], xp)
+            applicable = applicable & (abs(divisor) > ZERO_DIVISOR) & (right != 0)
             # Guard the denominator itself: masking afterwards leaves inf * 0 = NaN.
             expected = left / xp.where(right != 0, right, xp.ones_like(right))
         else:

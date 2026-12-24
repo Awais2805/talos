@@ -595,7 +595,8 @@ def standardisation(report: ScreenReport, base) -> dict[str, dict]:
 
 def annotate_declaration(base, name: str, stage: str,
                          verdicts: Mapping[str, Mapping[str, Any]],
-                         constants: Mapping[str, Mapping[str, Any]] = {}) -> str:
+                         constants: Mapping[str, Mapping[str, Any]] = {},
+                         measured_on: Mapping[str, Any] | None = None) -> str:
     """The base declaration, ANNOTATED with one stage's verdict -- nothing removed.
 
     Every feature the base declares stays in the file. A rejected one gets a
@@ -604,11 +605,17 @@ def annotate_declaration(base, name: str, stage: str,
     its own policy to. A feature absent from `verdicts` defaults to `keep`
     (e.g. VIF, which is reported and never verdicted). `FeatureSet.active()` is
     what a consumer actually filters through; this function only records.
+
+    `measured_on` is given by the stage that fits the constants. A stage that
+    fits none leaves it None, so the base's own record (`synthetic` included)
+    carries through.
     """
     import yaml
 
     doc = {k: v for k, v in dict(base.doc).items()}
     doc["name"] = name
+    if measured_on is not None:
+        doc["measured_on"] = dict(measured_on)
     for block in ("numeric", "derived", "categorical"):
         declared = doc.get(block) or {}
         if not declared:
@@ -654,12 +661,18 @@ def emit_declaration(report: ScreenReport, base, name: str) -> str:
 
     A normal feature set once loaded, so it hashes and plugs in like any
     other and a method just names it. See `annotate_declaration` for the
-    mark-not-drop contract this and `talos relevance`'s emit share.
+    mark-not-drop contract this and `talos relevance`'s emit share. The
+    datasets and row count replace any `measured_on` the base carried: these
+    verdicts and constants come from this run.
     """
     verdicts = {r.column: {"verdict": "drop", "check": r.check, "reason": r.reason}
                 for r in report.rejections}
     return annotate_declaration(base, name, "screen", verdicts,
-                                standardisation(report, base))
+                                standardisation(report, base),
+                                measured_on={
+                                    "datasets": list(report.datasets
+                                                     or (report.dataset,)),
+                                    "rows": int(report.rows)})
 
 
 def _corr(value) -> float:
