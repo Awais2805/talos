@@ -230,3 +230,20 @@ def test_held_features_stay_in_the_schema(duck):
     report = analyse(duck)
     assert set(report.of(HOLD)) & {"tells_both"}
     assert "tells_both" not in report.of(DROP)
+
+
+@pytest.mark.parametrize("measured", [
+    "synthetic", {"datasets": ["one"], "rows": 5}])
+def test_the_bases_measured_on_survives_relevance(duck, tmp_path, measured):
+    """Relevance re-measures no constant, so it cannot clear `synthetic`."""
+    from dataclasses import replace
+
+    import yaml
+
+    from talos.data.feature.featureset import FeatureSetLoader
+    from talos.data.preprocess.postlabel.relevance import emit_declaration
+
+    base = FeatureSetLoader().load("conn")
+    base = replace(base, doc={**base.doc, "measured_on": measured})
+    text = emit_declaration(analyse(duck), base, "s")
+    assert yaml.safe_load(text)["measured_on"] == measured

@@ -631,3 +631,22 @@ def test_an_impossible_row_does_not_set_the_scale(tmp_path):
     filtered, excluded, total = exclude_invalid(duck, "flows")
     assert excluded == 1 and total == 2000
     assert fit(filtered)["scale"] < fit("flows")["scale"]
+
+
+def test_an_emitted_set_records_what_it_measured(conn_like, tmp_path):
+    """The run's own datasets and rows replace a base's `synthetic`."""
+    from dataclasses import replace
+
+    from talos.data.feature.featureset import FeatureSetLoader
+    from talos.data.preprocess.prelabel.screen import emit_declaration
+
+    base, report = screened(conn_like)
+    base = replace(base, doc={**base.doc, "measured_on": "synthetic"})
+    report.datasets = ("one", "two")
+    out = tmp_path / "s.yaml"
+    out.write_text(emit_declaration(report, base, "s"))
+
+    loaded = FeatureSetLoader().load(out)
+    assert loaded.doc["measured_on"] == {"datasets": ["one", "two"],
+                                         "rows": report.rows}
+    assert not loaded.is_placeholder

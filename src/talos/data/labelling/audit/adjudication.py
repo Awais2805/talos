@@ -13,6 +13,7 @@ from typing import Any, Sequence
 
 from talos.common.provenance import Sha12, content_sha
 from talos.data.labelling.audit.candidates import AuditError
+from talos.data.labelling.audit.split import FINETUNE, SCORE, split_sql
 
 #: What an adjudicator may write. `unknown` is not a cop-out: a flow a person
 #: cannot classify from the evidence is a real outcome, and recording it is more
@@ -54,6 +55,10 @@ class Adjudication:
     confirmed: int
     corrected: int
     per_class: tuple[tuple[str, int], ...] = ()
+    #: (class, fine-tuning rows, scoring rows), for every class in the space.
+    halves: tuple[tuple[str, int, int], ...] = ()
+    #: Classed rows with no usable capture or ts, so in neither half.
+    unplaced: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -67,6 +72,17 @@ class Adjudication:
         if self.adjudicated:
             lines.append(f"  verdicts    {self.confirmed:,} confirmed, "
                          f"{self.corrected:,} corrected")
+        if self.halves:
+            lines.append(f"  {'class':<14}{FINETUNE:>10}{SCORE:>8}")
+            lines += [f"  {label:<14}{tune:>10,}{score:>8,}"
+                      for label, tune, score in self.halves]
+            for half, column in ((FINETUNE, 1), (SCORE, 2)):
+                empty = [row[0] for row in self.halves if not row[column]]
+                if empty:
+                    lines.append(f"  no {half} rows: {', '.join(empty)}")
+        if self.unplaced:
+            lines.append(f"  in neither half: {self.unplaced:,} rows with no "
+                         f"usable capture or ts")
         return "\n".join(lines)
 
 
@@ -142,12 +158,16 @@ class AdjudicationTable:
                   if path.suffix == ".csv" else "read_parquet('{}')")
         rel = duck.relation(f"SELECT * FROM {reader.format(path)}")
 
-        missing = [c for c in ("uid", "prior_class", "analyst_class")
+        # capture and ts decide which half a row is in; see `split`.
+        missing = [c for c in ("uid", "ts", "capture", "prior_class",
+                               "analyst_class")
                    if c not in rel.columns]
         if missing:
             raise AuditError(
                 f"{path} has no {', '.join(missing)}. It does not look like an "
-                f"audit file emitted by `talos audit emit`.")
+                f"audit file emitted by `talos audit emit`, or columns were "
+                f"removed. Move it aside before emitting again (emit "
+                f"overwrites) and copy the verdicts across by uid.")
         self._validate(duck, rel, path)
         return rel
 
@@ -197,10 +217,19 @@ class AdjudicationTable:
             f"SELECT analyst_class, count(*) FROM ({rel.sql_query()}) a "
             f"WHERE analyst_class IS NOT NULL AND analyst_class <> '' "
             f"GROUP BY 1 ORDER BY 2 DESC"))
+        placed = {(label, half): int(n) for label, half, n in duck.sql(
+            f"SELECT analyst_class, {split_sql('a')}, count(*) "
+            f"FROM ({rel.sql_query()}) a GROUP BY 1, 2")}
+        halves = tuple((label, placed.get((label, FINETUNE), 0),
+                        placed.get((label, SCORE), 0))
+                       for label in self.space.classes)
+        unplaced = sum(n for (label, half), n in placed.items()
+                       if half is None and label in self.space.classes)
         confirmed = int(counts.get(CONFIRMED, 0))
         corrected = int(counts.get(CORRECTED, 0))
         return Adjudication(
             path=Path(path), sha=content_sha(path),
             rows=sum(int(v) for v in counts.values()),
             adjudicated=confirmed + corrected, confirmed=confirmed,
-            corrected=corrected, per_class=per_class)
+            corrected=corrected, per_class=per_class,
+            halves=halves, unplaced=unplaced)

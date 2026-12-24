@@ -262,3 +262,18 @@ def test_vectoriser_is_a_registered_plug_in():
 def test_unknown_column_is_refused_by_name(features):
     with pytest.raises(VectoriserError, match="not a column of this matrix"):
         build("passthrough", features).columns().index("no_such_feature")
+
+
+def test_a_ratio_is_not_scored_where_the_input_divisor_is_zero(conn, features):
+    """`mask_from` decides: a decoder never emits an exact 0, the record does."""
+    vectoriser = PassthroughVectoriser(features)
+    _keys, X = vectoriser.matrix(conn)
+    spec = vectoriser.columns()
+    guess = X.copy()
+    guess[:, spec.index("resp_pkts")] += 0.001        # near zero, never zero
+
+    residual = residuals(guess, spec, mask_from=X)["resp_payload_shape"]
+    silent = X[:, spec.index("resp_pkts")] == 0.0
+    assert silent.any() and not silent.all()
+    assert not residual.applicable[silent].any()
+    assert residual.applicable[~silent].all()

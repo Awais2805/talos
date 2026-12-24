@@ -7,6 +7,7 @@ projection (Eq. 6), symmetric NT-Xent (Eq. 7-10) over two heads mixed by lambda
 
 from __future__ import annotations
 
+from hashlib import blake2b
 from typing import ClassVar
 
 import numpy as np
@@ -380,17 +381,25 @@ class TabCLLabeller(BehaviouralMethod):
         The fraction is over D_l, not D_s: the probe was just fitted on D_s, so
         churn there measures training fit and collapses toward zero whether or
         not the pseudo-labels have settled. Rows are matched by uid because a
-        scan has no order guarantee, and the comparison is done in DuckDB so a
-        54M-row pool never becomes a 54M-element Python object.
+        scan has no order guarantee, and the comparison is done in DuckDB. A
+        row is held as an 8-byte hash of its uid, so a 54M-row pool costs under
+        a gigabyte rather than 54M Python strings.
         """
-        duck.sql("CREATE OR REPLACE TEMP TABLE probe_now (uid VARCHAR, y BIGINT)")
+        # Drained before anything else touches the connection: another statement
+        # would silently end the open stream (see `_predict_into`).
+        uids, ys = [], []
         for keys, X in keyed():
-            if not len(X):
-                continue
-            labels = self.pseudo_labels(X)
-            duck.con.executemany(
-                "INSERT INTO probe_now VALUES (?, ?)",
-                [(str(k), int(v)) for k, v in zip(keys, labels)])
+            if len(X):
+                uids.append(np.fromiter(
+                    (int.from_bytes(blake2b(str(k).encode(), digest_size=8).digest(),
+                                    "little") for k in keys),
+                    dtype=np.uint64, count=len(keys)))
+                ys.append(np.asarray(self.pseudo_labels(X), dtype=np.int16))
+        duck.con.register("probe_buf", {
+            "uid": np.concatenate(uids) if uids else np.zeros(0, dtype=np.uint64),
+            "y": np.concatenate(ys) if ys else np.zeros(0, dtype=np.int16)})
+        duck.sql("CREATE OR REPLACE TEMP TABLE probe_now AS SELECT * FROM probe_buf")
+        duck.con.unregister("probe_buf")
 
         churn = 1.0
         if getattr(self, "_have_previous", False):

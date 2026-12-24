@@ -18,7 +18,9 @@ import numpy as np
 from talos.common.provenance import ProvMeta, ProvenanceService, composite_sha
 from talos.data.feature.featureset import DEFAULT_FEATURES, FeatureSetLoader
 from talos.data.feature.vectorise import DEFAULT_BATCH, build as build_vectoriser
+from talos.data.labelling.audit import split
 from talos.data.labelling.audit.adjudication import AdjudicationTable, UNKNOWN, default_path
+from talos.data.labelling.audit.candidates import AuditError
 from talos.data.labelling.base import (
     CORE_COLUMNS, LABELLERS, LabellingError, LabellingMethod, NO_WEIGHT,
     PREDICTED, refuse_stale_output, verify_schema,
@@ -73,6 +75,8 @@ class BehaviouralReport:
     d_s_dropped: int = 0
     d_s_unaudited: int = 0
     d_s_audited: bool = True
+    #: Usable verdicts on D_s rows that fine-tuning left alone, for scoring.
+    d_s_held_for_scoring: int = 0
     pretrain: tuple = ()
     finetune: tuple = ()
     warnings: tuple[str, ...] = ()
@@ -95,6 +99,7 @@ class BehaviouralReport:
             # --skip-audit-gate run's D_s is the raw schedule label, not a
             # person's verdict, same spirit as `labels_are_meaningless`.
             "d_s_audited": self.d_s_audited,
+            "d_s_held_for_scoring": self.d_s_held_for_scoring,
             "pretrain": [e.loss for e in self.pretrain],
             "finetune": [e.loss for e in self.finetune],
             # Rows-per-epoch alongside the loss list, kept as a second key
@@ -125,6 +130,9 @@ class BehaviouralReport:
                     else "")) if (self.pretrain or self.finetune) else "not drawn"
         lines = [f"feature set   {self.features}",
                  f"pools         {self.partition}  {drawn}"]
+        if self.d_s_held_for_scoring:
+            lines.append(f"held back     {self.d_s_held_for_scoring:,} verdicts "
+                         f"for scoring")
         if self.pretrain:
             lines.append(f"pretrain      {len(self.pretrain)} epochs, loss "
                          f"{self.pretrain[0].loss:.5f} -> {self.pretrain[-1].loss:.5f}")
@@ -155,9 +163,12 @@ class BehaviouralMethod(LabellingMethod):
     def __init__(self, cfg, lake=None, spec=None, partition=None, features=None,
                  vectoriser=None, checkpoints: Path | None = None,
                  allow_untrained: bool = False, pools: str | None = None,
-                 skip_audit_gate: bool = False, **kwargs):
+                 skip_audit_gate: bool = False,
+                 allow_placeholder_features: bool = False, **kwargs):
         super().__init__(cfg, lake, spec=spec, allow_untrained=allow_untrained,
                          skip_audit_gate=skip_audit_gate)
+        #: May this train on constants measured on synthetic rows? Harness use.
+        self.allow_placeholder_features = allow_placeholder_features
         self.settings = dict(spec.settings) if spec else {}
         self.space = spec.label_space if spec else None
         if self.space is None:
@@ -188,13 +199,18 @@ class BehaviouralMethod(LabellingMethod):
         cannot open would crash here, before `_audited_relation` gets a chance
         to raise the clear refusal, and a skipped-gate run does not actually
         read the file even if one happens to exist, so hashing it would name
-        an input that played no part in the result.
+        an input that played no part in the result. `audit/split.py` is in for
+        every gated run: it decides which verdicts the model saw.
         """
         base = self.spec.inputs() if self.spec else ()
         extra = (self.partition.path, self.features.path)
-        audit = default_path(self.cfg, dataset)
-        if not self.skip_audit_gate and audit.exists():
-            extra = (*extra, audit)
+        if not self.skip_audit_gate:
+            # The split decides which verdicts were trained on, so a checkpoint
+            # fitted under another definition (or none) must not be reused.
+            extra = (*extra, Path(split.__file__))
+            audit = default_path(self.cfg, dataset)
+            if audit.exists():
+                extra = (*extra, audit)
         return (*base, *extra)
 
     def method_sha(self, dataset: str) -> str:
@@ -273,6 +289,9 @@ class BehaviouralMethod(LabellingMethod):
             self._refuse_or_warn(report)
             return
 
+        # Before the checkpoint too: one trained under the override must not be
+        # reused by a run that did not ask for it.
+        self._check_features(report)
         directory = self.checkpoint_dir(dataset)
         if directory.is_dir() and any(directory.iterdir()):
             for name, part in self.parts.items():
@@ -300,6 +319,22 @@ class BehaviouralMethod(LabellingMethod):
         for name, part in self.parts.items():
             part.save(directory / f"{name}.pt")
         report.extra["checkpoint"] = str(directory)
+
+    def _check_features(self, report: BehaviouralReport) -> None:
+        """Placeholder constants would train a model that means nothing."""
+        if not self.features.is_placeholder:
+            return
+        base = self.features.name.removesuffix("-screened")
+        message = (
+            f"feature set {self.features.name!r} is a placeholder: its constants "
+            f"were measured on synthetic rows. Generate it from real data with "
+            f"`talos screen --dataset {report.dataset} --features {base} "
+            f"--emit {self.features.path}` (list every training dataset after "
+            f"--dataset).")
+        if not self.allow_placeholder_features:
+            raise LabellingError(message)
+        report.warnings = (*report.warnings,
+                           f"trained with allow_placeholder_features: {message}")
 
     def _refuse_or_warn(self, report: BehaviouralReport) -> None:
         """An untrained model must not quietly produce a table of labels."""
@@ -336,7 +371,10 @@ class BehaviouralMethod(LabellingMethod):
         yield from self.vectoriser.batches(rel, self.batch)
 
     def _audited_relation(self, duck, rel, report: BehaviouralReport):
-        """`D_s`, with `label_class` replaced by a person's verdict.
+        """The fine-tuning half of `D_s`, `label_class` from a person's verdict.
+
+        The other half is the only ground truth a method can be scored on, so
+        it is counted and never trained on (`audit.split`).
 
         Refuses by default: a behavioural method's fine-tune set must be
         human-verified. `label_class` on the raw pool is the SCHEDULE's
@@ -372,6 +410,11 @@ class BehaviouralMethod(LabellingMethod):
                 f"{self.run_name} can fine-tune -- finish `talos audit "
                 f"status`, no partial runs.")
 
+        try:
+            split.require_split_keys(duck, adjudication, str(path))
+        except AuditError as exc:
+            raise LabellingError(str(exc)) from exc
+
         # A verdict of `unknown` is a real outcome, not a label: it says a
         # person could not classify the flow, which is not ground truth for
         # anything. Distinct from `state_sql`'s confirmed/corrected split,
@@ -380,13 +423,20 @@ class BehaviouralMethod(LabellingMethod):
             f"analyst_class IS NOT NULL AND analyst_class <> '' "
             f"AND analyst_class <> '{UNKNOWN}'")
         total_pool = rel.aggregate("count(*)").fetchone()[0]
+        # The half comes from the audit file's own capture and ts, the columns
+        # the scorer reads, so the two sides cannot disagree about a row.
         joined = duck.relation(
-            f"SELECT p.* EXCLUDE (label_class), a.analyst_class AS label_class\n"
+            f"SELECT p.* EXCLUDE (label_class), a.analyst_class AS label_class,\n"
+            f"      {split.split_sql('a')} AS __half\n"
             f"      FROM ({rel.sql_query()}) p\n"
             f"      JOIN ({verdicts.sql_query()}) a ON p.uid = a.uid")
-        audited_count = joined.aggregate("count(*)").fetchone()[0]
-        report.d_s_unaudited = int(total_pool - audited_count)
-        return joined
+        halves = dict(duck.sql(
+            f"SELECT __half, count(*) FROM ({joined.sql_query()}) j GROUP BY 1"))
+        report.d_s_held_for_scoring = int(halves.get(split.SCORE, 0))
+        report.d_s_unaudited = int(total_pool - sum(halves.values()))
+        return duck.relation(
+            f"SELECT * EXCLUDE (__half) FROM ({joined.sql_query()}) j "
+            f"WHERE __half = '{split.FINETUNE}'")
 
     def _supervised(self, duck, sources, report: BehaviouralReport):
         """D_s as (X, y): audited rows only, then dropped outside the label space."""
@@ -399,7 +449,8 @@ class BehaviouralMethod(LabellingMethod):
         if not report.d_s_rows:
             raise LabellingError(
                 f"D_s is empty after dropping classes outside label space "
-                f"{self.space.name!r}. Nothing can be fine-tuned on it.")
+                f"{self.space.name!r} ({report.d_s_held_for_scoring:,} verdicts "
+                f"are held back for scoring). Nothing can be fine-tuned on it.")
         y = np.array([self.space.index(label) for label in raw[keep]], dtype=np.int64)
         return X[keep], y
 

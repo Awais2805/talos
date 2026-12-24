@@ -55,6 +55,7 @@
 #   overhead_orig          screen=drop       100.00% of rows are '40', at or above the 99% limit
 #   resp_ip_bytes          screen=drop       moves with resp_bytes at 1.0000 (max); one representative is kept per cluster
 name: conn-screened
+measured_on: synthetic
 description: 'Behavioural features over the Zeek conn backbone, shared by every domain.
   Volume, rate, direction, connection outcome and connection state history; no identity.
 

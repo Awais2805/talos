@@ -1,0 +1,11 @@
+# Talos -- labelling method `netem`.
+#
+# The emulator's own log of what it launched, joined onto flows by time and
+# endpoint. The per-dataset input is each run's schedule, filed beside its pcap
+# in the raw zone; it is hashed into `method_sha` with everything below.
+
+name: netem
+implementation: netem
+
+label_space: core-5
+taxonomy: netem

@@ -31,6 +31,8 @@ class ExperimentSpec:
     sha: str
     path: Path | None = None
     doc: Mapping[str, Any] = field(default_factory=dict)
+    #: How pooled training weighs its domains: "equal" or "none".
+    domain_balance: str = "equal"
 
     # ----------------------------------------------------------------- roles
 
@@ -42,6 +44,11 @@ class ExperimentSpec:
         a training pool because nobody wrote a line about it.
         """
         return (self.datasets.get(dataset) or {}).get("role", UNASSIGNED)
+
+    def labels_for(self, dataset: str) -> str:
+        """The labelling method whose table this dataset is read from: its own
+        `labels`, else the experiment's."""
+        return (self.datasets.get(dataset) or {}).get("labels", self.labels)
 
     def datasets_with_role(self, role: Role) -> list[str]:
         return sorted(d for d in self.datasets if self.role(d) == role)
@@ -64,10 +71,13 @@ class ExperimentSpec:
             f"lake        {self.lake or '(from config)'}",
             f"extractor   {self.extractor}",
             f"labels      {self.labels}",
+            f"balance     domain_balance {self.domain_balance}",
             "datasets:",
         ]
         for name in sorted(self.datasets):
-            lines.append(f"  {name:<16} {self.role(name)}")
+            own = self.labels_for(name)
+            lines.append(f"  {name:<16} {self.role(name)}"
+                         + (f"  labels {own}" if own != self.labels else ""))
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,5 +85,7 @@ class ExperimentSpec:
             "name": self.name, "sha": self.sha, "lake": self.lake,
             "extractor": self.extractor,
             "labels": self.labels,
-            "datasets": {d: {"role": self.role(d)} for d in sorted(self.datasets)},
+            "training": {"domain_balance": self.domain_balance},
+            "datasets": {d: {"role": self.role(d), "labels": self.labels_for(d)}
+                         for d in sorted(self.datasets)},
         }

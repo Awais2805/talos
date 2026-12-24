@@ -4,7 +4,7 @@ A zone is a stage in the pipeline, and every stage reads zone n and writes zone
 n+1 without mutating its input. That contract is what makes provenance possible,
 and it holds wherever the root points.
 
-**The lake is source-major.** Talos takes traffic from three kinds of place, and
+**The lake is source-major.** Talos takes traffic from four kinds of place, and
 they are not interchangeable
 
     lake/
@@ -17,6 +17,7 @@ they are not interchangeable
           labelled/{feature_space}/{dataset}
         netem/               emulator captures — labels known by construction
         honeypot/            live capture — no schedule, behavioural labelling only
+        telemetry/           opted-in Vigil records — responder verdicts, no captures
       canonical/{schema_version}/{dataset}
 
 The end-user flow the layout is built for: pick a source, drop pcaps into its
@@ -31,10 +32,15 @@ from pathlib import Path
 # Order matters: it is the pipeline order, and `init` creates them in it.
 ZONE_ORDER = ["raw", "extracted", "parquet", "labelled", "canonical"]
 
-# The three kinds of place traffic comes from. Not a taxonomy of datasets -- a
+# The four kinds of place traffic comes from. Not a taxonomy of datasets -- a
 # taxonomy of PROVENANCE, which is why it decides what labelling can be applied.
-SOURCES = ("datasets", "netem", "honeypot")
+SOURCES = ("datasets", "netem", "honeypot", "telemetry")
 DEFAULT_SOURCE = "datasets"
+
+#: A telemetry dataset is created by an import, not declared in config.yml, so
+#: its name alone has to say where it lives. One per contributor: each is its
+#: own network. Full match only, so no other dataset can fall into it by prefix.
+TELEMETRY_DATASET = re.compile(r"vigil-[0-9a-f]{32}")
 
 # Zones 1-4 are scoped by `source`, and 2-4 additionally by `feature_space`
 # because an extractor defines what a flow *is*: the same capture extracted two
@@ -73,6 +79,7 @@ SOURCE_DESCRIPTIONS = {
     "datasets": "public IDS datasets — labelled from a published schedule",
     "netem": "emulator captures — labels known by construction",
     "honeypot": "live capture — no schedule, behavioural labelling only",
+    "telemetry": "opted-in Vigil records — responder verdicts, no captures",
 }
 
 

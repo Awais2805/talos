@@ -1,0 +1,59 @@
+# Talos - feature set `conn-portable`. What a Suricata `flow` event can also say.
+#
+# `conn` needs payload byte counts, `history` and `conn_state`, which only Zeek
+# produces, so a model fitted on it cannot score Suricata telemetry. This set
+# keeps what both extractors report: duration, IP-level byte counts, the total
+# packet count and the transport protocol. No ports, no addresses.
+#
+# Training reads Zeek conn columns. Serving (talos.model.export) reads the raw
+# portable inputs, which carry only a TOTAL packet count, so `orig_pkts` and
+# `resp_pkts` may appear here only as `orig_pkts + resp_pkts`.
+#
+# Unstandardised, like `conn`: no constant here was measured on data.
+
+name: conn-portable
+description: >
+  Volume, rate, direction and protocol over the fields Zeek conn and Suricata
+  flow records share.
+
+numeric:
+  # No missingness indicator: Zeek leaves duration null where Suricata reports
+  # an age of 0, so an indicator would fire in training and never in serving.
+  duration:
+    transform: log1p
+    missing: 0.0
+
+  orig_ip_bytes:
+    transform: log1p
+    missing: 0.0
+
+  resp_ip_bytes:
+    transform: log1p
+    missing: 0.0
+
+derived:
+  total_pkts:
+    expr: "(orig_pkts + resp_pkts)"
+    transform: log1p
+    missing: 0.0
+
+  byte_rate:
+    expr: "(orig_ip_bytes + resp_ip_bytes) / nullif(duration, 0)"
+    transform: log1p
+    missing: 0.0
+    note: IP bytes per second, both directions.
+
+  pkt_rate:
+    expr: "(orig_pkts + resp_pkts) / nullif(duration, 0)"
+    transform: log1p
+    missing: 0.0
+
+  ip_byte_ratio:
+    expr: "(orig_ip_bytes + 1.0) / (resp_ip_bytes + 1.0)"
+    transform: log1p
+    missing: 1.0
+    note: Directional asymmetry, +1 on both sides as in `conn`.
+
+categorical:
+  proto:
+    values: [tcp, udp, icmp]

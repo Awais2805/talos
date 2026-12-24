@@ -56,6 +56,7 @@ talos = "talos.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
+"talos.data.labelling.netem" = ["method.yaml"]
 "talos.data.profiling.eda" = ["spec.yaml"]
 "talos.data.feature" = ["features/*.yaml"]
 "talos.data.labelling" = ["taxonomies/*.yaml", "spaces/*.yaml"]

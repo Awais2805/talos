@@ -9,6 +9,7 @@ from pathlib import Path
 
 from talos.common.plugins import ConfigPlugins
 from talos.experiment.spec import ROLES, ExperimentSpec
+from talos.model.training.trainer import DOMAIN_BALANCE
 
 DEFAULT_DIR = Path("experiments")
 SPEC_FILE = "experiment.yaml"
@@ -55,6 +56,7 @@ class ExperimentLoader:
             labels=doc.get("labels", DEFAULT_LABELS),
             datasets=datasets,
             sha=declaration.sha,
+            domain_balance=(doc.get("training") or {}).get("domain_balance", "equal"),
             path=path,
             doc=doc,
         )
@@ -83,13 +85,28 @@ class ExperimentLoader:
         # package to validate one string would invert the dependency, and an
         # unknown name is refused loudly by whichever stage resolves it. Only the
         # shape is checked, because a name becomes a directory in the lake.
-        labels = doc.get("labels", DEFAULT_LABELS)
-        if not isinstance(labels, str) or not labels.strip():
-            errs.append("labels must name one labelling method declaration, "
-                        "e.g. `labels: fused`")
-        elif "/" in labels:
-            errs.append(f"labels {labels!r} becomes a directory in the labelled "
-                        f"zone, so it may not contain a path separator")
+        # A dataset may name its own, and it is held to the same shape.
+        named = [("", doc.get("labels", DEFAULT_LABELS))]
+        named += [(f"{name}: ", entry["labels"]) for name, entry in datasets.items()
+                  if "labels" in (entry or {})]
+        for where, labels in named:
+            if not isinstance(labels, str) or not labels.strip():
+                errs.append(f"{where}labels must name one labelling method "
+                            f"declaration, e.g. `labels: fused`")
+            elif "/" in labels:
+                errs.append(f"{where}labels {labels!r} becomes a directory in the "
+                            f"labelled zone, so it may not contain a path separator")
+
+        training = doc.get("training", {})
+        if not isinstance(training, dict):
+            errs.append(f"training must be a mapping, not {training!r}")
+        else:
+            if unknown := sorted(map(str, training.keys() - {"domain_balance"})):
+                errs.append(f"training: unknown setting(s) {', '.join(unknown)}")
+            balance = training.get("domain_balance", "equal")
+            if balance not in DOMAIN_BALANCE:
+                errs.append(f"training.domain_balance {balance!r} is not one of "
+                            f"{', '.join(DOMAIN_BALANCE)}")
 
         if errs:
             raise ExperimentError(f"{path}:\n  " + "\n  ".join(errs))

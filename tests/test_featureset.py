@@ -354,3 +354,32 @@ def test_an_unknown_verdict_is_refused(tmp_path):
     text = MARKED.replace("verdict: drop, check: zero-variance", "verdict: maybe")
     with pytest.raises(FeatureError, match="not one of"):
         loader(tmp_path, text, "bad").load("bad")
+
+
+# ------------------------------------------------------------- measured_on
+
+def test_a_synthetic_set_is_a_placeholder_even_once_filtered(tmp_path):
+    """A comment stops nobody; the flag must survive `.active()`."""
+    features = loader(tmp_path, SET + "measured_on: synthetic\n").load("probe")
+    assert features.is_placeholder
+    assert features.active().is_placeholder
+
+
+@pytest.mark.parametrize("line", [
+    "", "measured_on: {datasets: [cic-ids-2017], rows: 10}\n"])
+def test_hand_written_and_measured_sets_are_not_placeholders(tmp_path, line):
+    assert not loader(tmp_path, SET + line).load("probe").is_placeholder
+
+
+@pytest.mark.parametrize("value", [
+    "Synthetic", "real", "", "{datasets: [a]}", "{datasets: [], rows: 10}",
+    "{datasets: a, rows: 10}", "{datasets: [a], rows: 0}",
+    "{datasets: [a], rows: true}", "{datasets: [a], rows: 10, extra: 1}"])
+def test_an_unreadable_measured_on_is_refused(tmp_path, value):
+    with pytest.raises(FeatureError, match="measured_on"):
+        loader(tmp_path, SET + f"measured_on: {value}\n").load("probe")
+
+
+def test_the_committed_screened_set_is_a_placeholder_and_conn_is_not():
+    assert FeatureSetLoader().load("conn-screened").is_placeholder
+    assert not FeatureSetLoader().load("conn").is_placeholder

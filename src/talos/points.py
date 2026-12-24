@@ -13,6 +13,7 @@ from talos.data.feature import featureset as _features               # noqa: F40
 from talos.data.feature import vectorise as _vectorise         # noqa: F401
 from talos.data.labelling import taxonomy as _taxonomy         # noqa: F401
 from talos.data.labelling.schedule import labeller as _schedule     # noqa: F401
+from talos.data.labelling import netem as _netem                  # noqa: F401
 from talos.data.labelling import behavioural as _behavioural       # noqa: F401
 from talos.data.labelling import fusion as _fusion                   # noqa: F401
 from talos.data.labelling import method as _method                  # noqa: F401

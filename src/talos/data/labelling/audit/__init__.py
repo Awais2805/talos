@@ -9,6 +9,9 @@ from talos.data.labelling.audit.adjudication import (
     AdjudicationTable, Adjudication, CONFIRMED, CORRECTED, UNADJUDICATED, UNKNOWN,
     default_path,
 )
+from talos.data.labelling.audit.split import (
+    FINETUNE, SCORE, require_split_keys, split_sql,
+)
 from talos.data.labelling.audit.render import AuditPage
 from talos.data.labelling.audit.context import ContextFetcher
 from talos.data.labelling.audit.benchmark import (
@@ -22,5 +25,6 @@ __all__ = [
     "AdjudicationTable", "Adjudication", "AuditError", "AuditPage", "BenchmarkReport",
     "CandidateSelector", "ClassScore", "CONFIRMED", "ContextFetcher", "CORRECTED",
     "LabelBenchmark", "MethodScore", "Selection", "Shortfall", "UNADJUDICATED",
-    "UNKNOWN", "default_path",
+    "UNKNOWN", "default_path", "FINETUNE", "SCORE", "require_split_keys",
+    "split_sql",
 ]

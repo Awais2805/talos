@@ -48,6 +48,11 @@ VERDICTS = (KEEP, DROP, HOLD, UNMEASURED)
 #: What `FeatureSet.active()` excludes by default.
 EXCLUDED_BY_DEFAULT = (DROP,)
 
+#: `measured_on:` says what the verdicts and constants were measured on: this
+#: marker for invented rows, or `{datasets: [...], rows: N}` for a real run.
+#: A hand-written set measured nothing and omits the key.
+SYNTHETIC = "synthetic"
+
 
 class FeatureError(Exception):
     pass
@@ -186,6 +191,11 @@ class FeatureSet:
     doc: Mapping[str, Any] = field(default_factory=dict)
 
     @property
+    def is_placeholder(self) -> bool:
+        """Measured on synthetic rows, so not to be used on real traffic."""
+        return self.doc.get("measured_on") == SYNTHETIC
+
+    @property
     def source_columns(self) -> tuple[str, ...]:
         """Bare column names this set reads, for a pre-flight against a table."""
         refs = [f.expr for f in self.numeric] + [c.expr for c in self.categorical]
@@ -283,6 +293,16 @@ class FeatureSetLoader:
     # ---------------------------------------------------------- validation
 
     @staticmethod
+    def _measurement(value: Any) -> bool:
+        """Whether `value` is a well-formed record of a measuring run."""
+        if not isinstance(value, dict) or set(value) != {"datasets", "rows"}:
+            return False
+        datasets, rows = value["datasets"], value["rows"]
+        return (isinstance(datasets, list) and bool(datasets)
+                and all(isinstance(d, str) and d for d in datasets)
+                and type(rows) is int and rows > 0)
+
+    @staticmethod
     def _validate(declaration: Declaration, numeric: tuple[Numeric, ...],
                   categorical: tuple[Categorical, ...],
                   constraints: tuple[Constraint, ...]) -> None:
@@ -345,6 +365,14 @@ class FeatureSetLoader:
                 if verdict is not None and verdict not in VERDICTS:
                     errs.append(f"{feature.name}: {stage} verdict {verdict!r} is "
                                 f"not one of {', '.join(VERDICTS)}")
+
+        if "measured_on" in declaration.doc:
+            measured = declaration.doc["measured_on"]
+            if measured != SYNTHETIC and not FeatureSetLoader._measurement(measured):
+                errs.append(
+                    f"measured_on {measured!r} is neither {SYNTHETIC!r} nor "
+                    f"{{datasets: [names], rows: a positive count}}. Unreadable "
+                    f"provenance must not pass for real data")
 
         known = set(names)
         for constraint in constraints:
