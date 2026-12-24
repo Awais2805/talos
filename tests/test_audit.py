@@ -43,7 +43,9 @@ def labelled_rows(n: int = 400):
     rows = []
     for i in range(n):
         label = "botnet" if i % 97 == 0 else CLASSES[i % 4]
-        rows.append((f"u{i}", float(1_500_000_000 + i), "cap-a", "toy", "schedule",
+        # One time block each, so both audit halves get rows of every class.
+        rows.append((f"u{i}", float(1_500_000_000 + 600 * i), "cap-a", "toy",
+                     "schedule",
                      label, label != "benign", "matched", "certain",
                      "10.0.0.1", "10.0.0.2", 1.0))
     return rows

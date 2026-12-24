@@ -3,6 +3,9 @@
 A person decided the adjudicated slice, so this is ACCURACY, not agreement.
 Reported per class and never pooled: the slice has a per-class floor, so its
 class mix is not the population's and one figure would use the wrong priors.
+
+Only the score half (`split`) counts, for every method, so that no method is
+measured on rows a learned one fine-tuned on and all are measured on the same.
 """
 
 from __future__ import annotations
@@ -11,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from talos.data.labelling.audit.adjudication import UNKNOWN
+from talos.data.labelling.audit.split import SCORE, require_split_keys, split_sql
 
 #: Rows below this per class are reported but should not be read as a rate.
 THIN = 30
@@ -70,6 +74,12 @@ class BenchmarkReport:
     methods: tuple[MethodScore, ...] = ()
     agreement: tuple[tuple[str, str, int, int], ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
+    #: (class, rows held for scoring), for every class in the space.
+    held: tuple[tuple[str, int], ...] = ()
+
+    @property
+    def unmeasured(self) -> tuple[str, ...]:
+        return tuple(label for label, n in self.held if not n)
 
     #: Why there is no single accuracy figure anywhere in this report.
     NOTE = ("Scored per class and not pooled: the audited slice is drawn with a "
@@ -89,12 +99,20 @@ class BenchmarkReport:
                 for m in self.methods],
             "pairwise_agreement": [
                 dict(zip(("a", "b", "agree", "of"), row)) for row in self.agreement],
+            "held_for_scoring": dict(self.held),
+            "classes_without_scoring_rows": list(self.unmeasured),
             "note": self.NOTE, **self.extra,
         }
 
     def describe(self) -> str:
         lines = [f"adjudicated   {self.adjudicated:,} flows  "
-                 f"({self.adjudication})", ""]
+                 f"({self.adjudication})",
+                 "held for scoring (the score half only):  "
+                 + ", ".join(f"{label} {n:,}" for label, n in self.held)]
+        if self.unmeasured:
+            lines.append(f"NOT MEASURED, no scoring rows: "
+                         f"{', '.join(self.unmeasured)}")
+        lines.append("")
         lines += [score.describe() + "\n" for score in self.methods]
         if self.agreement:
             lines.append("pairwise agreement (NOT accuracy — neither side is truth)")
@@ -112,13 +130,17 @@ class LabelBenchmark:
         self.space = space
 
     def adjudicated_sql(self, adjudication) -> str:
-        """Only rows with a verdict, and only verdicts that name a class.
+        """Score-half rows with a verdict that names a class.
 
         `unknown` is excluded from scoring and counted separately: a flow a
         person could not classify is not evidence that a method got it wrong.
         """
         return (f"SELECT uid, analyst_class FROM ({adjudication.sql_query()}) a "
-                f"WHERE analyst_class IS NOT NULL AND analyst_class <> '' "
+                f"WHERE {self._named()} AND ({split_sql('a')}) = '{SCORE}'")
+
+    @staticmethod
+    def _named() -> str:
+        return (f"analyst_class IS NOT NULL AND analyst_class <> '' "
                 f"AND analyst_class <> '{UNKNOWN}'")
 
     def score(self, duck, adjudication, method: str, uri: str) -> MethodScore:
@@ -166,14 +188,26 @@ class LabelBenchmark:
 
     def run(self, duck, adjudication, tables: Mapping[str, str],
             name: str = "") -> BenchmarkReport:
+        require_split_keys(duck, adjudication, name or "the audit file")
         adjudicated = duck.one(
-            f"SELECT count(*) FROM ({self.adjudicated_sql(adjudication)}) t")[0]
+            f"SELECT count(*) FROM ({adjudication.sql_query()}) a "
+            f"WHERE {self._named()}")[0]
         if not adjudicated:
             raise ValueError(
                 "no adjudicated rows: every analyst_class is empty or `unknown`. "
                 "There is nothing here that could score a method.")
+        counts = dict(duck.sql(
+            f"SELECT analyst_class, count(*) "
+            f"FROM ({self.adjudicated_sql(adjudication)}) t GROUP BY 1"))
+        held = tuple((label, int(counts.get(label, 0)))
+                     for label in self.space.classes)
+        if not counts:
+            raise ValueError(
+                f"all {adjudicated} adjudicated rows fall in the fine-tuning "
+                f"half, so there is nothing here that could score a method. "
+                f"The audit needs flows from more time blocks.")
         return BenchmarkReport(
-            adjudication=name, adjudicated=int(adjudicated),
+            adjudication=name, adjudicated=int(adjudicated), held=held,
             methods=tuple(self.score(duck, adjudication, method, uri)
                           for method, uri in sorted(tables.items())),
             agreement=self.agreement(duck, tables),

@@ -7,6 +7,8 @@ table, trains on its pools and writes its own. Two methods, one core schema.
 from __future__ import annotations
 
 import textwrap
+from dataclasses import replace
+from pathlib import Path
 
 import duckdb
 import numpy as np
@@ -15,6 +17,7 @@ import pytest
 from talos.common.config import Config
 from talos.common.plugins import ConfigPlugins
 from talos.data.feature.featureset import FeatureSetLoader
+from talos.data.labelling.audit import split
 from talos.data.labelling.audit.adjudication import default_path
 from talos.data.labelling.base import CORE_COLUMNS, LabellingError, StaleOutputError
 from talos.data.labelling.behavioural.autoencoder import AutoEncoderLabeller
@@ -167,17 +170,25 @@ def audit_everything(cfg, partition, sources, dataset="toy", overrides=None):
     duck = cfg.lake().duck
     rel = partition.relation(duck, "d_s", sources)
     rows = duck.sql(
-        f"SELECT uid, label_class FROM ({rel.sql_query()}) ORDER BY uid")
+        f"SELECT uid, label_class, ts, capture FROM ({rel.sql_query()}) "
+        f"ORDER BY uid")
     overrides = overrides or {}
     lines = ["uid,ts,capture,dataset,prior_method,prior_class,prior_source,"
              "prior_quality,oracle_alerted,oracle_signature,analyst_class,analyst_note"]
-    for uid, cls in rows:
+    for uid, cls, ts, capture in rows:
         analyst = overrides.get(uid, cls)
-        lines.append(f"{uid},,,{dataset},schedule,{cls},matched,certain,,,{analyst},")
+        lines.append(f"{uid},{ts},{capture},{dataset},schedule,{cls},matched,"
+                     f"certain,,,{analyst},")
     path = default_path(cfg, dataset)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
-    return path, rows
+    return path, [(uid, cls) for uid, cls, _ts, _capture in rows]
+
+
+def halves(duck, rel) -> dict[str, str]:
+    """uid -> which side of the audit split its row is on."""
+    return dict(duck.sql(
+        f"SELECT uid, {split.split_sql('p')} FROM ({rel.sql_query()}) p"))
 
 
 # ------------------------------------------------------------------ refusals
@@ -391,7 +402,10 @@ def test_finetuning_trains_on_the_analyst_verdict_not_the_schedule_label(lake):
     duck = cfg.lake().duck
     sources = method.partition.sources(cfg.lake(), "zeek_v8.2.1", cfg)
     rel = method.partition.relation(duck, "d_s", sources)
-    corrected_uid, original_class = rel.project("uid, label_class").fetchall()[0]
+    side = halves(duck, rel)
+    corrected_uid, original_class = next(
+        row for row in rel.project("uid, label_class").fetchall()
+        if side[row[0]] == split.FINETUNE)
     corrected_to = next(c for c in method.space.classes if c != original_class)
     audit_everything(cfg, method.partition, sources,
                      overrides={corrected_uid: corrected_to})
@@ -417,6 +431,79 @@ def test_unaudited_pool_rows_are_reported_not_silently_used(lake):
     report = _report()
     method._supervised(duck, sources, report)
     assert report.d_s_unaudited == 1
+
+
+def test_finetuning_sees_only_the_finetune_half_of_the_audit_file(lake):
+    cfg, tmp_path = lake
+    method = labeller(cfg, tmp_path)
+    duck = cfg.lake().duck
+    sources = method.partition.sources(cfg.lake(), "zeek_v8.2.1", cfg)
+    rel = method.partition.relation(duck, "d_s", sources)
+    side = halves(duck, rel)
+    audit_everything(cfg, method.partition, sources)
+
+    report = _report()
+    seen = {row[0] for row in method._audited_relation(
+        duck, rel, report).project("uid").fetchall()}
+    assert seen == {uid for uid, half in side.items() if half == split.FINETUNE}
+    assert seen
+    assert report.d_s_held_for_scoring == len(side) - len(seen) > 0
+    assert report.to_dict()["d_s_held_for_scoring"] == report.d_s_held_for_scoring
+    assert report.d_s_unaudited == 0
+
+
+def test_an_audit_row_that_cannot_be_split_is_refused(lake):
+    cfg, tmp_path = lake
+    method = labeller(cfg, tmp_path)
+    duck = cfg.lake().duck
+    sources = method.partition.sources(cfg.lake(), "zeek_v8.2.1", cfg)
+    path, _ = audit_everything(cfg, method.partition, sources)
+    lines = path.read_text().splitlines()
+    cells = lines[1].split(",")
+    cells[1] = ""                                             # ts
+    path.write_text("\n".join([lines[0], ",".join(cells), *lines[2:]]) + "\n")
+
+    with pytest.raises(LabellingError, match="capture or ts"):
+        method._supervised(duck, sources, _report())
+
+
+def test_the_split_definition_is_part_of_the_method_sha(lake):
+    """A checkpoint trained on every verdict must not be found again."""
+    cfg, tmp_path = lake
+    assert Path(split.__file__) in labeller(cfg, tmp_path).inputs("toy")
+    skipping = labeller(cfg, tmp_path, skip_audit_gate=True)
+    assert Path(split.__file__) not in skipping.inputs("toy")
+
+
+# ------------------------------------------------------ placeholder features
+
+
+def placeholder_features():
+    base = FeatureSetLoader().load("conn")
+    return replace(base, doc={**base.doc, "measured_on": "synthetic"})
+
+
+@torch_only
+def test_training_on_a_placeholder_feature_set_is_refused(lake):
+    cfg, tmp_path = lake
+    method = labeller(cfg, tmp_path, parts="mlp", features=placeholder_features())
+    with pytest.raises(LabellingError, match="talos screen .*--emit"):
+        method.label("toy", "zeek_v8.2.1")
+
+
+def test_the_placeholder_override_is_recorded(lake):
+    cfg, tmp_path = lake
+    method = labeller(cfg, tmp_path, features=placeholder_features(),
+                      allow_placeholder_features=True)
+    method._check_features(report := _report())
+    assert "allow_placeholder_features" in report.warnings[0]
+
+
+def test_an_untrained_harness_run_is_not_refused_for_placeholders(lake):
+    cfg, tmp_path = lake
+    method = labeller(cfg, tmp_path, features=placeholder_features(),
+                      allow_untrained=True)
+    assert method.label("toy", "zeek_v8.2.1").total_flows == 240
 
 
 def test_method_sha_changes_when_the_adjudication_file_is_edited(lake):
