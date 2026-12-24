@@ -7,6 +7,9 @@
     talos extract         run the configured extractor over the raw zone
     talos convert         convert extracted logs to parquet or csv
     talos label           label flows (--method schedule|ae|tabcl|fused)
+    talos admit           audit a domain before it is admitted
+    talos experiment      run a declared experiment end to end (track 1)
+    talos export-model    export a saved run's model as a flow scorer
     talos audit           emit audit candidates, or score methods against them
     talos pools           show how a partition splits a lake
     talos oracle          independent evidence from Suricata (corroborate|offset)
@@ -358,6 +361,8 @@ def cmd_label(args, extra) -> int:
     p.add_argument("--explain", action="store_true",
                    help="fusion methods only: count which line of Eq. 17 decided "
                         "each row, and write nothing")
+    p.add_argument("--allow-placeholder-features", action="store_true",
+                   help="fusion only: accept a feature set measured on synthetic data")
     a = p.parse_args(extra)
 
     cfg = Config.load(args.config)
@@ -370,6 +375,8 @@ def cmd_label(args, extra) -> int:
                         "skip_audit_gate": a.skip_audit_gate}
         if a.pools:
             build_kwargs["pools"] = a.pools
+        if a.allow_placeholder_features:
+            _allow_placeholder(spec, build_kwargs)
         method = spec.build(cfg, **build_kwargs)
     except LabellingError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -417,6 +424,176 @@ def cmd_label(args, extra) -> int:
     print(report.table())
     print(f"\n{report.summary()}")
     print(f"\noutput        {report.output or '(report only — --no-write)'}")
+    return 0
+
+
+def _allow_placeholder(spec, build_kwargs) -> None:
+    """Pass the flag only to a method that names it: the rest would swallow it."""
+    import inspect
+    from talos.data.labelling.base import LABELLERS
+
+    accepts = inspect.signature(LABELLERS[spec.implementation].__init__).parameters
+    if "allow_placeholder_features" in accepts:
+        build_kwargs["allow_placeholder_features"] = True
+    else:
+        print(f"note: --allow-placeholder-features has no effect on {spec.name!r}",
+              file=sys.stderr)
+
+
+# ----------------------------------------- admit / experiment / export-model
+
+def cmd_admit(args, extra) -> int:
+    """Audit one labelled domain against the admitted ones (docs/data-contract.md)."""
+    from talos.data.canonical.admission import REJECT, audit_domain
+    from talos.data.canonical.build import CanonicalError
+    from talos.data.feature.featureset import FeatureError, FeatureSetLoader
+    from talos.experiment.loader import ExperimentError
+    from talos.experiment.run import ADMISSIONS, DEFAULT_FEATURE_SET, load_frame
+    from talos.model.registry.runs import admission_path, data_hash
+
+    p = argparse.ArgumentParser(prog="talos admit")
+    p.add_argument("--dataset", required=True)
+    p.add_argument("--reference", nargs="+", default=[],
+                   help="datasets already admitted, to compare against")
+    p.add_argument("--method", default="schedule", help="which labelled table")
+    p.add_argument("--features", default=DEFAULT_FEATURE_SET)
+    p.add_argument("--feature-space", default=None)
+    p.add_argument("--cap-per-family", type=int, default=None)
+    p.add_argument("--keep-attempts", action="store_true",
+                   help="audit attacks that never executed as attacks")
+    p.add_argument("--label-check", action="append", default=[], metavar="FAMILY=NOTE",
+                   help="record of the hand-checked sample for one family")
+    p.add_argument("--licence", default=None)
+    p.add_argument("--source-record", default=None, help="where the data came from")
+    a = p.parse_args(extra)
+
+    cfg = Config.load(args.config)
+    try:
+        if a.dataset in a.reference:
+            raise ValueError(f"{a.dataset!r} cannot be its own reference")
+        loaded = load_frame(cfg, [a.dataset, *a.reference], labels=a.method,
+                            features=FeatureSetLoader().load(a.features),
+                            feature_space=a.feature_space or _feature_space(cfg),
+                            cap_per_family=a.cap_per_family,
+                            keep_attempts=a.keep_attempts)
+        if loaded.missing:
+            raise ValueError("; ".join(f"{d}: {w}" for d, w in loaded.missing.items()))
+        frame = loaded.frame
+        reference = frame.take(frame.domain != a.dataset) if a.reference else None
+        report = audit_domain(
+            frame, a.dataset, reference,
+            label_check=dict(c.partition("=")[::2] for c in a.label_check),
+            licence=a.licence, source=a.source_record)
+    except (CanonicalError, FeatureError, ExperimentError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"dataset       {a.dataset}")
+    print(f"reference     {', '.join(report.reference_domains) or '(none)'}")
+    if loaded.canonical["capped"]:
+        print(f"!! capped at {a.cap_per_family:,} rows per family: counts are of the sample")
+    for name, c in report.families.items():
+        print(f"  {name:<12}{c.flows:>12,} flows {c.captures:>5} captures {c.blocks:>6} blocks")
+    print(f"verdict       {report.verdict}")
+    for reason in report.reasons:
+        print(f"  - {reason}")
+    # Named by the hash of this domain's rows, which is what the ledger looks up.
+    rows_hash = data_hash(frame.take(frame.domain == a.dataset))
+    name = admission_path(ADMISSIONS, a.dataset, rows_hash).with_suffix("")
+    path = ProvenanceService(cfg.reports).run_report(str(name), {
+        **report.to_dict(), "data_hash": rows_hash, "labels": a.method,
+        "feature_set": a.features, "cap_per_family": a.cap_per_family,
+        "keep_attempts": a.keep_attempts})
+    print(f"written       {path}")
+    return 1 if report.verdict == REJECT else 0
+
+
+def cmd_experiment(args, extra) -> int:
+    """Train, evaluate and compare everything an experiment declares."""
+    from talos.data.canonical.build import CanonicalError
+    from talos.data.feature.featureset import FeatureError
+    from talos.data.labelling.base import LabellingError
+    from talos.experiment.loader import ExperimentError, ExperimentLoader
+    from talos.experiment.run import DEFAULT_FEATURE_SET, run_experiment
+    from talos.model.registry.runs import RunError
+
+    p = argparse.ArgumentParser(prog="talos experiment")
+    p.add_argument("--name", required=True, help="experiment name or experiment.yaml")
+    p.add_argument("--features", default=DEFAULT_FEATURE_SET)
+    p.add_argument("--feature-space", default=None)
+    p.add_argument("--cap-per-family", type=int, default=None,
+                   help="sample at most this many rows per dataset and family")
+    p.add_argument("--runs", default=None, help="where run directories go")
+    p.add_argument("--allow-placeholder-features", action="store_true")
+    p.add_argument("--keep-attempts", action="store_true",
+                   help="count attacks that never executed as attacks")
+    p.add_argument("--ledger", action="store_true",
+                   help="append the results to the experiment's ledger.md")
+    p.add_argument("--provisional", action="store_true",
+                   help="with --ledger: accept a dirty tree or DRAFT protocol, marked")
+    p.add_argument("--seed", type=int, default=0)
+    a = p.parse_args(extra)
+
+    cfg = Config.load(args.config)
+    try:
+        report = run_experiment(
+            ExperimentLoader().load(a.name), cfg, features=a.features,
+            feature_space=a.feature_space, runs_root=a.runs,
+            cap_per_family=a.cap_per_family,
+            allow_placeholder_features=a.allow_placeholder_features,
+            ledger=a.ledger, provisional=a.provisional,
+            keep_attempts=a.keep_attempts, seed=a.seed)
+    except (ExperimentError, CanonicalError, FeatureError, LabellingError, RunError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    print(report.summary())
+    path = ProvenanceService(cfg.reports).run_report(
+        f"experiment_{report.experiment}", report.to_dict())
+    print(f"\nwritten       {path}")
+    return 1 if report.ledger and report.ledger["refused"] else 0
+
+
+def cmd_export_model(args, extra) -> int:
+    """A saved run's model plus its feature declaration, ready to score flows."""
+    import json
+    from talos.data.feature.featureset import FeatureError, FeatureSetLoader
+    from talos.model.export import ExportError, export_scorer
+    from talos.model.training.trainer import TrainingError, load_model
+
+    p = argparse.ArgumentParser(prog="talos export-model")
+    p.add_argument("--run", required=True,
+                   help="a run directory written by `talos experiment` (trusted input)")
+    p.add_argument("--out", required=True)
+    p.add_argument("--features", default=None, help="defaults to the run's feature set")
+    p.add_argument("--target-fpr", default="0.01", choices=("0.01", "0.001"),
+                   help="which of the run's calibrated thresholds to ship")
+    a = p.parse_args(extra)
+
+    Config.load(args.config)                    # installs plug-ins from config.yml
+    try:
+        record_file = Path(a.run) / "record.json"
+        if not record_file.is_file():
+            raise ExportError(f"{a.run} has no record.json, so no calibrated threshold")
+        record = json.loads(record_file.read_text())
+        point = record["metrics"].get(a.target_fpr)
+        if not point:
+            raise ExportError(f"the run has no threshold at {a.target_fpr} FPR: too "
+                              f"little calibration benign")
+        name = a.features or record.get("feature_set")
+        if not name:
+            raise ExportError(f"{a.run} does not name a feature set; pass --features")
+        features = FeatureSetLoader().load(name)
+        if record.get("feature_set_sha", str(features.sha)) != str(features.sha):
+            raise ExportError(f"feature set {name!r} is now {features.sha}, but the "
+                              f"run used {record['feature_set_sha']}")
+        out = export_scorer(load_model(a.run), features, a.out,
+                            threshold=point["threshold"],
+                            target_fpr=float(a.target_fpr), run_id=record["run_id"])
+    except (ExportError, FeatureError, TrainingError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"exported      {out}")
     return 0
 
 
@@ -1005,6 +1182,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("extract", help="run the configured extractor over the raw zone")
     sub.add_parser("convert", help="convert extracted logs to parquet or csv", add_help=False)
     sub.add_parser("label", help="label flows by the chosen method", add_help=False)
+    sub.add_parser("admit", help="audit a domain before admitting it", add_help=False)
+    sub.add_parser("experiment", help="run a declared experiment", add_help=False)
+    sub.add_parser("export-model", help="export a saved model as a scorer",
+                   add_help=False)
     sub.add_parser("audit", help="emit audit candidates, or score methods against them",
                    add_help=False)
     sub.add_parser("pools", help="show how a partition splits a lake", add_help=False)
@@ -1042,6 +1223,12 @@ def main(argv=None) -> int:
             return cmd_ingest(args, extra)
         if args.cmd == "extract":
             return cmd_extract(args, extra)
+        if args.cmd == "admit":
+            return cmd_admit(args, extra)
+        if args.cmd == "experiment":
+            return cmd_experiment(args, extra)
+        if args.cmd == "export-model":
+            return cmd_export_model(args, extra)
         if args.cmd == "audit":
             return cmd_audit(args, extra)
         if args.cmd == "pools":

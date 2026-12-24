@@ -11,7 +11,7 @@ DATASETS = cic-ids-2017 cic-ids-2018 cic-ddos-2019
 # Resource limits (memory, threads, spill directory and its cap) are detected
 # per machine and declared in config.yml under `resources:`. They are no longer
 # guessed at here -- `talos config` shows what this box resolved to.
----------------------
+# ---------------------
 
 .PHONY: help install test init config ingest extract convert label label-report discover \
         screen verify relevance explain \
@@ -69,6 +69,15 @@ verify:          ## rows that cannot be true of a real flow, pre-label by defaul
 relevance:       ## task relevance + domain probe -> schema v1 (DATASETS="a b", EMIT=1, OUT=path)
 	$(TALOS) relevance --dataset $(or $(DATASETS),$(DATASET)) \
 		$(if $(FEATURES),--features $(FEATURES),) $(if $(EMIT),--emit $(OUT),)
+
+.PHONY: admit experiment
+
+admit:           ## audit a domain before admitting it (DATASET=…, REFERENCE="a b")
+	$(TALOS) admit --dataset $(DATASET) $(if $(REFERENCE),--reference $(REFERENCE),)
+
+experiment:      ## run a declared experiment, track 1 (NAME=xdg, CAP=rows per family, LEDGER=1)
+	$(TALOS) experiment --name $(or $(NAME),xdg) \
+		$(if $(CAP),--cap-per-family $(CAP),) $(if $(LEDGER),--ledger,)
 
 explain:         ## which line of Eq. 17 decided each row (DATASET=… METHOD=fused)
 	$(TALOS) label --dataset $(DATASET) --method $(or $(METHOD),fused) --explain

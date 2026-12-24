@@ -15,11 +15,14 @@ lake: null
 extractor: zeek
 
 # WHICH LABELLED TABLE THIS STUDY CONSUMES, by method declaration name. Not a
-# family ("schedule" vs "behavioural") but one specific declaration, because a
-# method is re-versioned in place and a study has to say which run produced the
-# labels it drew conclusions from -- see docs/method-versions.md. Resolves to
-# sources/{source}/labelled/{feature_space}/{labels}/{dataset}.
-labels: behavioural
+# family ("behavioural") but one specific declaration (schedule, ae, tabcl or
+# fused), because a method is re-versioned in place and a study has to say which
+# run produced the labels it drew conclusions from -- see docs/method-versions.md.
+# Resolves to sources/{source}/labelled/{feature_space}/{labels}/{dataset}.
+#
+# `schedule` because docs/roadmap.md puts a schedule-labelled baseline first and
+# defers learned labels until labels are shown to be the bottleneck.
+labels: schedule
 
 # role  -- train: may contribute flows to a training pool
 #          holdout: evaluation only; MUST NOT enter a training pool
@@ -37,6 +40,8 @@ datasets:
 
   cic-ddos-2019:
     role: holdout
+    # The protocol's "DDoS recall only": enforced, no other family is scored.
+    score_only: [ddos]
     reason: >
       Excluded from training to prevent domain leakage. 97.9% of all
       ddos-labelled flows in the lake come from this one capture (66.8M of

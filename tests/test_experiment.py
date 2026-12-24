@@ -135,6 +135,19 @@ def test_the_reference_experiment_loads_and_holds_the_roles():
     assert isinstance(spec, ExperimentSpec)
 
 
+def test_every_shipped_experiment_labels_with_a_declared_method():
+    """The loader deliberately does not check this (see `validate`), so a shipped
+    experiment naming a family such as `behavioural` would only fail once a
+    stage went looking for its labelled table."""
+    from talos.data.labelling.method import METHODS
+
+    loader = ExperimentLoader()
+    assert loader.specs.names()
+    for name in loader.specs.names():
+        labels = loader.load(name).labels
+        assert labels in METHODS, f"{name}: labels {labels!r}, have {METHODS.names()}"
+
+
 def test_talos_never_imports_from_experiments():
     """The platform/experiment split, enforced rather than hoped.
 
