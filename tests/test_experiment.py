@@ -123,6 +123,28 @@ def test_an_unknown_experiment_says_what_is_available(tmp_path):
         loader.load("nope")
 
 
+# ------------------------------------------------------------------ training
+
+def test_domain_balance_defaults_to_equal_and_can_be_declared(tmp_path):
+    assert write(tmp_path, MINIMAL).load("toy").domain_balance == "equal"
+    body = textwrap.dedent(MINIMAL) + "training: {domain_balance: none}\n"
+    spec = write(tmp_path, body).load("toy")
+    assert spec.domain_balance == "none"
+    assert spec.to_dict()["training"] == {"domain_balance": "none"}
+
+
+@pytest.mark.parametrize("training, why", [
+    ("{domain_balance: eqaul}", "eqaul"),
+    ("{domain_balance: null}", "domain_balance"),
+    ("{domain_balanse: none}", "domain_balanse"),
+    ("equal", "mapping"),
+])
+def test_a_bad_training_setting_is_refused(tmp_path, training, why):
+    body = textwrap.dedent(MINIMAL) + f"training: {training}\n"
+    with pytest.raises(ExperimentError, match=why):
+        write(tmp_path, body).load("toy")
+
+
 # ----------------------------------------------------- the real declaration
 
 def test_the_reference_experiment_loads_and_holds_the_roles():
@@ -132,6 +154,7 @@ def test_the_reference_experiment_loads_and_holds_the_roles():
     assert spec.role("cic-ddos-2019") == "holdout"
     assert "domain leakage" in spec.reason("cic-ddos-2019")
     assert spec.labels == "schedule"
+    assert spec.doc["training"] == {"domain_balance": "equal"}
     assert isinstance(spec, ExperimentSpec)
 
 

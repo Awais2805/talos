@@ -1,5 +1,6 @@
 import json
 import sys
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -78,6 +79,65 @@ def test_balance_is_over_weight_and_keeps_order_within_a_class():
     assert out[~attack].sum() == pytest.approx(weight.sum() / 2)
     assert out[0] / out[1] == pytest.approx(2.0)
     assert out[4] / out[5] == pytest.approx(0.25)
+
+
+def test_domain_balance_gives_each_domain_an_equal_share_of_its_classes():
+    #                    big: 3 attack, 4 benign      | small: 1 benign | 2 attack-only
+    domain = np.array(["big"] * 7 + ["small"] + ["other"] * 2)
+    attack = np.array([1, 1, 1, 0, 0, 0, 0, 0, 1, 1], dtype=bool)
+    weight = np.array([1.0, 0.5, 1.0, 1.0, 0.2, 0.8, 1.0, 0.4, 1.0, 0.25])
+    out = balanced_weights(weight, attack, domain)
+    total = weight.sum()
+    assert out.sum() == pytest.approx(total)
+    for rows, domains in ((attack, ("big", "other")), (~attack, ("big", "small"))):
+        assert out[rows].sum() == pytest.approx(total / 2)
+        for d in domains:       # a domain lacking the class takes no share of it
+            assert out[rows & (domain == d)].sum() == pytest.approx(total / 4)
+    assert out[0] / out[1] == pytest.approx(2.0)
+    assert out[4] / out[5] == pytest.approx(0.25)
+    assert out[8] / out[9] == pytest.approx(4.0)
+
+
+def test_equal_domains_change_what_is_learned():
+    """Two networks that contradict each other, one twenty times the other. By
+    flows the big one decides both points; by domain neither does."""
+    x = np.repeat([0.0, 1.0, 0.0, 1.0], [200, 200, 10, 10])[:, None]
+    attack = np.repeat([False, True, True, False], [200, 200, 10, 10])
+    data = replace(frame(x, attack), domain=np.repeat(["big", "small"], [400, 20]))
+    equal, none = (train_model("xgboost", data, params=SMALL, domain_balance=b)
+                   for b in ("equal", "none"))
+    assert equal.score([[0.0], [1.0]]) == pytest.approx([0.5, 0.5], abs=0.02)
+    low, high = none.score([[0.0], [1.0]])
+    assert low < 0.3 and high > 0.7
+    assert (equal.domain_balance, none.domain_balance) == ("equal", "none")
+
+
+def test_isolation_forest_balances_domains_over_benign_rows():
+    X = np.concatenate([np.random.default_rng(0).normal(c, 0.1, (n, 2))
+                        for c, n in ((0, 600), (5, 20))])
+    data = replace(frame(X, np.zeros(620, dtype=bool)),
+                   domain=np.repeat(["big", "small"], [600, 20]))
+    equal, none = (train_model("isolation_forest", data, params={"n_estimators": 50},
+                               domain_balance=b).score([[5.0, 5.0]])[0]
+                   for b in ("equal", "none"))
+    assert equal < none                     # the small network is less of an outlier
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_one_training_domain_is_the_same_model_either_way(kind):
+    data = toy()
+    data.weight[:] = np.random.default_rng(0).uniform(0.1, 1.0, len(data))
+    equal, none = (train_model(kind, data, params=SMALL, domain_balance=b)
+                   for b in ("equal", "none"))
+    assert np.array_equal(equal.score(data.X), none.score(data.X))
+    assert np.array_equal(
+        balanced_weights(data.weight, data.is_attack, data.domain),
+        balanced_weights(data.weight, data.is_attack))
+
+
+def test_an_unknown_domain_balance_is_refused():
+    with pytest.raises(TrainingError, match="domain_balance"):
+        train_model("xgboost", toy(), domain_balance="Equal")
 
 
 def test_rare_attacks_are_not_drowned():
@@ -164,6 +224,7 @@ def test_save_and_load_round_trip(kind, tmp_path):
     assert np.array_equal(model.score(data.X), loaded.score(data.X))
     assert (loaded.kind, loaded.feature_names, loaded.seed) == (
         kind, data.feature_names, 5)
+    assert loaded.domain_balance == model.domain_balance == "equal"
     meta = json.loads((tmp_path / "m" / "model_meta.json").read_text())
     assert meta["params"] == dict(model.params)
     assert meta["params"]["n_jobs"] == 2

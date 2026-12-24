@@ -56,6 +56,7 @@ def record(tmp_path, title="# XDG protocol v1 (locked)", **change):
             "metrics": {"0.01": at, "0.001": at}, "labels": "schedule",
             "feature_set": "conn-portable", "cap_per_family": None, "capped": False,
             "placeholder_override": False, "keep_attempts": False,
+            "domain_balance": "equal",
             "domain_data_hashes": {"d1": "h1", "d2": "h2", "d3": "h3"}, **change}
 
 
@@ -120,6 +121,12 @@ def test_save_run_never_overwrites(tmp_path, clean):
         save_run(tmp_path / "runs", Model(), record(tmp_path, metrics={}))
     assert (first / "record.json").read_text() == before
     assert save_run(tmp_path / "runs", Model(), record(tmp_path, seed=1)) != first
+
+
+def test_domain_balance_is_part_of_the_run_id(tmp_path, clean):
+    first = save_run(tmp_path / "runs", Model(), record(tmp_path))
+    other = save_run(tmp_path / "runs", Model(), record(tmp_path, domain_balance="none"))
+    assert first != other
 
 
 def test_save_run_names_what_is_missing(tmp_path):
@@ -220,6 +227,7 @@ def test_rows_say_what_would_flatter_them(tmp_path, clean):
                   provisional=True)
     plain, marked = (runs._cells(path.read_text().splitlines()[i])[4] for i in (-3, -1))
     assert "labels schedule, features conn-portable, attempts excluded" in plain
+    assert "domain balance equal" in plain
     assert "CAPPED" not in plain and "PLACEHOLDER" not in plain
     for mark in ("attempts KEPT", "CAPPED at 500", "PLACEHOLDER FEATURES"):
         assert mark in marked

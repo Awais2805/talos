@@ -9,6 +9,7 @@
     talos label           label flows (--method schedule|ae|tabcl|fused)
     talos admit           audit a domain before it is admitted
     talos experiment      run a declared experiment end to end (track 1)
+    talos telemetry       import opt-in training telemetry (import --from DIR)
     talos export-model    export a saved run's model as a flow scorer
     talos audit           emit audit candidates, or score methods against them
     talos pools           show how a partition splits a lake
@@ -516,6 +517,7 @@ def cmd_experiment(args, extra) -> int:
     from talos.experiment.loader import ExperimentError, ExperimentLoader
     from talos.experiment.run import DEFAULT_FEATURE_SET, run_experiment
     from talos.model.registry.runs import RunError
+    from talos.model.training.trainer import DOMAIN_BALANCE
 
     p = argparse.ArgumentParser(prog="talos experiment")
     p.add_argument("--name", required=True, help="experiment name or experiment.yaml")
@@ -532,6 +534,9 @@ def cmd_experiment(args, extra) -> int:
     p.add_argument("--provisional", action="store_true",
                    help="with --ledger: accept a dirty tree or DRAFT protocol, marked")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--domain-balance", choices=DOMAIN_BALANCE, default=None,
+                   help="how training domains are weighted; overrides the "
+                        "experiment's training.domain_balance")
     a = p.parse_args(extra)
 
     cfg = Config.load(args.config)
@@ -542,7 +547,8 @@ def cmd_experiment(args, extra) -> int:
             cap_per_family=a.cap_per_family,
             allow_placeholder_features=a.allow_placeholder_features,
             ledger=a.ledger, provisional=a.provisional,
-            keep_attempts=a.keep_attempts, seed=a.seed)
+            keep_attempts=a.keep_attempts, seed=a.seed,
+            domain_balance=a.domain_balance)
     except (ExperimentError, CanonicalError, FeatureError, LabellingError, RunError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -595,6 +601,13 @@ def cmd_export_model(args, extra) -> int:
         return 2
     print(f"exported      {out}")
     return 0
+
+
+def cmd_telemetry(args, extra) -> int:
+    """Training telemetry batches into the lake."""
+    from talos.data.ingestion.telemetry import main as telemetry
+
+    return telemetry(extra, config_path=args.config)
 
 
 # ---------------------------------------------------------------------- audit
@@ -1184,6 +1197,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("label", help="label flows by the chosen method", add_help=False)
     sub.add_parser("admit", help="audit a domain before admitting it", add_help=False)
     sub.add_parser("experiment", help="run a declared experiment", add_help=False)
+    sub.add_parser("telemetry", help="import opt-in training telemetry",
+                   add_help=False)
     sub.add_parser("export-model", help="export a saved model as a scorer",
                    add_help=False)
     sub.add_parser("audit", help="emit audit candidates, or score methods against them",
@@ -1227,6 +1242,8 @@ def main(argv=None) -> int:
             return cmd_admit(args, extra)
         if args.cmd == "experiment":
             return cmd_experiment(args, extra)
+        if args.cmd == "telemetry":
+            return cmd_telemetry(args, extra)
         if args.cmd == "export-model":
             return cmd_export_model(args, extra)
         if args.cmd == "audit":

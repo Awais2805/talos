@@ -24,6 +24,14 @@ extractor: zeek
 # defers learned labels until labels are shown to be the bottleneck.
 labels: schedule
 
+# How pooled training weighs its networks. `equal`: within each class every
+# training domain carries the same total weight, so 2018's ~30x larger flow
+# count does not decide the model. `none`: by flow count, the reported
+# comparison (`talos experiment --domain-balance none`). Threshold calibration
+# is unaffected either way.
+training:
+  domain_balance: equal
+
 # role  -- train: may contribute flows to a training pool
 #          holdout: evaluation only; MUST NOT enter a training pool
 #          audit: neither; held back for hand inspection and the label benchmark

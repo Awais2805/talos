@@ -34,7 +34,8 @@ from talos.model.registry.runs import (AT_1, AT_01, RECORD_FILE, RunError,
                                        append_ledger, data_hash, save_run)
 from talos.model.training.splits import (informative_test_domains, make_splits,
                                          scorable_families)
-from talos.model.training.trainer import TrainingError, train_model
+from talos.model.training.trainer import (DOMAIN_BALANCE, TrainingError,
+                                          train_model)
 
 #: Portable by default: it needs no constants measured on data, and a model
 #: fitted on it can be exported to score Suricata flows. `conn` can do neither.
@@ -153,6 +154,7 @@ class ExperimentReport:
     #: test domain -> the only families its declaration lets it be scored on.
     score_only: dict[str, list[str]] = field(default_factory=dict)
     track: str = TRACK
+    domain_balance: str = "equal"
     warnings: list[str] = field(default_factory=list)
     #: Test domain -> why it says nothing about pooled versus single.
     uninformative: dict[str, str] = field(default_factory=dict)
@@ -169,6 +171,7 @@ class ExperimentReport:
         lines = [f"experiment    {self.experiment}  sha {self.experiment_sha}",
                  f"track         {self.track} (track 2, local-benign, is not implemented)",
                  f"labels        {self.labels}",
+                 f"balance       domain_balance {self.domain_balance}",
                  f"features      {self.feature_set}  sha {self.feature_set_sha}",
                  f"data          {self.data_hash}  {self.canonical['rows']:,} rows"]
         for dataset, reasons in sorted(self.canonical["excluded"].items()):
@@ -253,6 +256,10 @@ def _result_lines(r: dict) -> list[str]:
                      f"{target:.1%} target: tied scores, so recall is at a stricter "
                      f"point than named)")
         out.append(f"    {label:<12} {recall}  |  {rate}")
+        if len(r["train_domains"]) > 1:
+            out.append("      calibration FPR by training domain: " + ", ".join(
+                f"{d} {v:.4f} (N={r['calibration_benign_by_domain'][d]:,})"
+                for d, v in m["calibration_fpr_by_domain"].items()))
     if r["unscored_families"]:
         out.append(f"    not scored (absent from training): "
                    f"{', '.join(r['unscored_families'])}")
@@ -266,12 +273,18 @@ def run_experiment(spec: ExperimentSpec, cfg: Config, *,
                    cap_per_family: int | None = None,
                    allow_placeholder_features: bool = False,
                    ledger: bool = False, provisional: bool = False,
-                   keep_attempts: bool = False, seed: int = 0) -> ExperimentReport:
+                   keep_attempts: bool = False, seed: int = 0,
+                   domain_balance: str | None = None) -> ExperimentReport:
     """Every split and baseline of `spec`, saved, compared and reported.
 
     The ledger beside the experiment's declaration is written only when asked
-    for, and `append_ledger` decides whether it accepts.
+    for, and `append_ledger` decides whether it accepts. `domain_balance`
+    overrides the declaration's.
     """
+    balance = domain_balance or spec.domain_balance
+    if balance not in DOMAIN_BALANCE:          # else every split reads as skipped
+        raise ExperimentRunError(f"domain_balance {balance!r} is not one of "
+                                 f"{', '.join(DOMAIN_BALANCE)}")
     feature_set = FeatureSetLoader().load(features)
     if feature_set.is_placeholder and not allow_placeholder_features:
         raise ExperimentRunError(
@@ -317,7 +330,7 @@ def run_experiment(spec: ExperimentSpec, cfg: Config, *,
         experiment=spec.name, experiment_sha=spec.sha, labels=spec.labels,
         feature_set=feature_set.name, feature_set_sha=str(feature_set.sha),
         data_hash=data_hash(frame), canonical=loaded.canonical, missing=loaded.missing,
-        score_only=limits)
+        score_only=limits, domain_balance=balance)
     domain_hashes = {d: data_hash(frame.take(frame.domain == d))
                      for d in sorted(present)}
     report.warnings += [f"NO ROWS for {d} (role {spec.role(d)}): {why}"
@@ -350,22 +363,29 @@ def run_experiment(spec: ExperimentSpec, cfg: Config, *,
         for split in splits:
             row = {"split": split.name, "kind": kind, "test_domain": split.test_domain,
                    "train_domains": list(split.train_domains), "pooled": split.pooled,
-                   "calibration_benign": 0, "metrics": {}, "unavailable": {},
+                   "calibration_benign": 0, "calibration_benign_by_domain": {},
+                   "metrics": {}, "unavailable": {},
                    "unscored_families": [], "skipped": None, "run_id": None,
                    "path": None}
             report.results.append(row)
             # A training group always trains and calibrates on the same rows.
             if split.train_domains not in models:
                 try:
-                    model = train_model(kind, frame.take(split.train), seed=seed)
+                    model = train_model(kind, frame.take(split.train), seed=seed,
+                                        domain_balance=balance)
                     benign = split.calibration[~frame.is_attack[split.calibration]]
-                    models[split.train_domains] = (model, model.score(frame.X[benign]), None)
+                    models[split.train_domains] = (model, model.score(frame.X[benign]),
+                                                   frame.domain[benign], None)
                 except TrainingError as exc:
-                    models[split.train_domains] = (None, None, str(exc))
-            model, calibration, row["skipped"] = models[split.train_domains]
+                    models[split.train_domains] = (None, None, None, str(exc))
+            model, calibration, origin, row["skipped"] = models[split.train_domains]
             if model is None:
                 continue
             row["calibration_benign"] = len(calibration)
+            # The threshold is set on all calibration benign together, so the
+            # largest domain dominates it; report what each one really gets.
+            row["calibration_benign_by_domain"] = {
+                d: int((origin == d).sum()) for d in split.train_domains}
 
             test = frame.take(split.test)
             scores = model.score(test.X)
@@ -387,7 +407,10 @@ def run_experiment(spec: ExperimentSpec, cfg: Config, *,
                                    split.test_domain in report.fpr_not_measurable)
                 row["metrics"][key] = {
                     **result.to_dict(),
-                    "calibration_fpr": float((calibration > threshold).mean())}
+                    "calibration_fpr": float((calibration > threshold).mean()),
+                    "calibration_fpr_by_domain": {
+                        d: float((calibration[origin == d] > threshold).mean())
+                        for d in split.train_domains}}
                 if key == AT_1:
                     evaluated[kind, split.name] = result
 
@@ -400,7 +423,7 @@ def run_experiment(spec: ExperimentSpec, cfg: Config, *,
                 "feature_set": report.feature_set, "labels": spec.labels,
                 "cap_per_family": cap_per_family, "capped": capped,
                 "placeholder_override": feature_set.is_placeholder,
-                "keep_attempts": keep_attempts,
+                "keep_attempts": keep_attempts, "domain_balance": balance,
                 "domain_data_hashes": {d: domain_hashes[d] for d in
                                        (*split.train_domains, split.test_domain)}})
             row["run_id"], row["path"] = path.name, str(path)

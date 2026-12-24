@@ -7,6 +7,7 @@ run directories and ledgers are written.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -137,6 +138,17 @@ def test_end_to_end(tmp_path, monkeypatch):
                 assert (point[key] is None) == (r["test_domain"] == "net-c"), key
             assert set(point["recall"]) == {"dos"}
 
+    assert report.domain_balance == "equal" and "domain_balance equal" in report.summary()
+    pooled = by["xgboost", "net-c/pooled"]
+    point = pooled["metrics"]["0.01"]
+    per_domain = point["calibration_fpr_by_domain"]
+    counts = pooled["calibration_benign_by_domain"]
+    assert set(per_domain) == set(counts) == {"net-a", "net-b"}
+    assert sum(per_domain[d] * counts[d] for d in counts) == pytest.approx(
+        point["calibration_fpr"] * pooled["calibration_benign"])
+    assert "calibration FPR by training domain" in report.summary()
+    assert "domain balance equal" in ledger.read_text()
+
     point = small["metrics"]["0.01"]
     assert 0 <= point["calibration_fpr"] <= 0.01
     text = report.summary()
@@ -228,8 +240,23 @@ def test_a_missing_domain_and_a_cap_are_said_out_loud(tmp_path, capsys, monkeypa
     assert cli.main([*args, "admit", "--dataset", "net-a", "--reference", "net-c"]) == 0
     assert "admit-with-exclusions" in capsys.readouterr().out
     assert cli.main([*args, "experiment", "--name", str(spec.path),
-                     "--runs", str(tmp_path / "cli-runs")]) == 0
-    assert "UNINFORMATIVE" in capsys.readouterr().out
+                     "--runs", str(tmp_path / "cli-runs"),
+                     "--domain-balance", "none"]) == 0
+    out = capsys.readouterr().out
+    assert "UNINFORMATIVE" in out and "domain_balance none" in out
+    saved = [json.loads(p.read_text()) for p in (tmp_path / "cli-runs").glob("*/record.json")]
+    assert saved and {r["domain_balance"] for r in saved} == {"none"}
+    with pytest.raises(ExperimentRunError, match="domain_balance"):
+        run_experiment(spec, cfg, domain_balance="both")
+
+
+def test_the_cli_hands_telemetry_to_its_module(monkeypatch):
+    seen = []
+    module = SimpleNamespace(main=lambda argv, config_path=None:
+                             seen.append((argv, config_path)) or 3)
+    monkeypatch.setitem(sys.modules, "talos.data.ingestion.telemetry", module)
+    assert cli.main(["--config", "c.yml", "telemetry", "import", "--from", "d"]) == 3
+    assert seen == [(["import", "--from", "d"], "c.yml")]
 
 
 def test_no_pass_or_fail_where_the_target_fpr_is_unknown():

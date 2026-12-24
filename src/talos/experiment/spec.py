@@ -31,6 +31,8 @@ class ExperimentSpec:
     sha: str
     path: Path | None = None
     doc: Mapping[str, Any] = field(default_factory=dict)
+    #: How pooled training weighs its domains: "equal" or "none".
+    domain_balance: str = "equal"
 
     # ----------------------------------------------------------------- roles
 
@@ -64,6 +66,7 @@ class ExperimentSpec:
             f"lake        {self.lake or '(from config)'}",
             f"extractor   {self.extractor}",
             f"labels      {self.labels}",
+            f"balance     domain_balance {self.domain_balance}",
             "datasets:",
         ]
         for name in sorted(self.datasets):
@@ -75,5 +78,6 @@ class ExperimentSpec:
             "name": self.name, "sha": self.sha, "lake": self.lake,
             "extractor": self.extractor,
             "labels": self.labels,
+            "training": {"domain_balance": self.domain_balance},
             "datasets": {d: {"role": self.role(d)} for d in sorted(self.datasets)},
         }

@@ -15,7 +15,21 @@ class, and the total stays `W`, so regularisation measured in weight
 (`min_child_weight`, `reg_lambda`) means what it did before. The balance is over
 weight, not row counts, which is why the libraries' own `class_weight` and
 `scale_pos_weight` are refused: they count rows, and on top of this would correct
-twice. Domains are not balanced.
+twice.
+
+Domain balance (`domain_balance="equal"`, the default). One network can hold
+thirty times the flows of another and would then decide the model. Within each
+class, every training domain that has the class gets the same total:
+
+    w_i'' = w_i * W / (2 * D_class(i) * W_cell(i))
+
+where `D_class` is the number of domains with rows of that class and `W_cell`
+the total weight of the row's (domain, class) cell. Classes still carry `W / 2`
+each, rows keep their relative weight inside their cell, and the total stays `W`.
+A domain lacking a class takes no share of it, so the others split that class
+and the domain's overall total is smaller. With one training domain this is
+exactly the class balance above, which is what `"none"` always applies.
+The isolation forest has one class, benign, and balances domains over it.
 
 A saved sklearn model is a joblib pickle: loading it runs whatever it contains.
 A model directory is trusted input; never load one you did not write. XGBoost
@@ -48,6 +62,9 @@ XGBOOST_PARAMS = frozenset({
     "n_estimators", "max_depth", "learning_rate", "min_child_weight", "gamma",
     "subsample", "colsample_bytree", "colsample_bylevel", "reg_lambda",
     "reg_alpha", "max_bin", "n_jobs"})
+
+#: "equal": every training domain carries the same weight within a class.
+DOMAIN_BALANCE = ("equal", "none")
 
 #: Set by `train_model` itself, so a caller's value would be a second correction
 #: or a second seed.
@@ -84,13 +101,24 @@ def _matrix(X, width: int) -> np.ndarray:
     return X
 
 
-def balanced_weights(weight: np.ndarray, is_attack: np.ndarray) -> np.ndarray:
-    """Give both classes half the total weight. See the module docstring."""
+def balanced_weights(weight: np.ndarray, is_attack: np.ndarray,
+                     domain: np.ndarray | None = None) -> np.ndarray:
+    """Give both classes half the total weight, and within a class each domain
+    the same share (one share when `domain` is None). See the module docstring."""
     out = np.array(weight, dtype=np.float64)
     total = out.sum()
     for rows in (is_attack, ~is_attack):
-        out[rows] *= total / (2 * out[rows].sum())
+        cells = _cells(rows, domain)
+        for cell in cells:
+            out[cell] *= total / (2 * len(cells) * out[cell].sum())
     return out
+
+
+def _cells(rows: np.ndarray, domain: np.ndarray | None) -> list[np.ndarray]:
+    """`rows` split by domain, as masks; only domains with such rows."""
+    if domain is None:
+        return [rows]
+    return [rows & (domain == d) for d in np.unique(domain[rows])]
 
 
 @dataclass(frozen=True)
@@ -102,6 +130,8 @@ class FittedModel:
     params: Mapping[str, Any]          # every setting used, not only the overrides
     seed: int
     estimator: Any                     # xgboost Booster or sklearn estimator
+    #: How the training domains were weighted; "none" for models saved before.
+    domain_balance: str = "none"
 
     def score(self, X) -> np.ndarray:
         """One float64 per row; higher is more attack-like.
@@ -131,7 +161,8 @@ class FittedModel:
         else:
             _require("joblib").dump(self.estimator, path)
         meta = {"kind": self.kind, "feature_names": list(self.feature_names),
-                "params": dict(self.params), "seed": self.seed}
+                "params": dict(self.params), "seed": self.seed,
+                "domain_balance": self.domain_balance}
         (directory / META).write_text(json.dumps(meta, indent=2) + "\n")
 
 
@@ -154,17 +185,22 @@ def load_model(directory) -> FittedModel:
         _require("sklearn")
         estimator = _require("joblib").load(path)
     return FittedModel(kind, tuple(meta["feature_names"]), meta["params"],
-                       meta["seed"], estimator)
+                       meta["seed"], estimator, meta.get("domain_balance", "none"))
 
 
 def train_model(kind: str, frame: FlowFrame, *, seed: int = 0,
-                params: Mapping[str, Any] | None = None) -> FittedModel:
-    """Fit `kind` to `frame`: attack against benign, weighted by `frame.weight`.
+                params: Mapping[str, Any] | None = None,
+                domain_balance: str = "equal") -> FittedModel:
+    """Fit `kind` to `frame`: attack against benign, weighted by `frame.weight`,
+    with domains weighted as `domain_balance` says (see the module docstring).
 
     `isolation_forest` sees the benign rows only, and never an attack label.
     """
     if kind not in DEFAULTS:
         raise TrainingError(f"unknown model kind {kind!r}. Have: {', '.join(DEFAULTS)}")
+    if domain_balance not in DOMAIN_BALANCE:
+        raise TrainingError(f"domain_balance {domain_balance!r} is not one of "
+                            f"{', '.join(DOMAIN_BALANCE)}")
     params = dict(params or {})
     if reserved := sorted(RESERVED & params.keys()):
         raise TrainingError(f"params may not set {reserved}: the seed is an argument "
@@ -179,6 +215,7 @@ def train_model(kind: str, frame: FlowFrame, *, seed: int = 0,
     if not (np.isfinite(weight) & (weight > 0)).all():
         raise TrainingError("sample weights must all be finite and above 0")
     attack = np.asarray(frame.is_attack, dtype=bool)
+    domain = frame.domain if domain_balance == "equal" else None
 
     if kind == "isolation_forest":
         benign = ~attack
@@ -186,6 +223,11 @@ def train_model(kind: str, frame: FlowFrame, *, seed: int = 0,
             raise TrainingError("isolation_forest fits benign rows, and there are none")
         ensemble = _require("sklearn.ensemble")
         w = weight[benign]
+        if domain is not None:
+            total = w.sum()
+            cells = _cells(np.ones(len(w), dtype=bool), domain[benign])
+            for cell in cells:
+                w[cell] *= total / (len(cells) * w[cell].sum())
         estimator = ensemble.IsolationForest(random_state=seed, **params)
         # Any sample_weight makes sklearn draw each tree's rows with replacement,
         # so equal weights, which say nothing, are not passed.
@@ -195,7 +237,7 @@ def train_model(kind: str, frame: FlowFrame, *, seed: int = 0,
             raise TrainingError(
                 f"{kind} needs both classes; the training data has {int(attack.sum())} "
                 f"attack and {int((~attack).sum())} benign rows")
-        w = balanced_weights(weight, attack)
+        w = balanced_weights(weight, attack, domain)
         y = attack.astype(np.int32)
         if kind == "xgboost":
             xgb = _require("xgboost")
@@ -209,4 +251,5 @@ def train_model(kind: str, frame: FlowFrame, *, seed: int = 0,
             ensemble = _require("sklearn.ensemble")
             estimator = ensemble.RandomForestClassifier(random_state=seed, **params)
             estimator.fit(X, y, sample_weight=w)
-    return FittedModel(kind, tuple(frame.feature_names), params, int(seed), estimator)
+    return FittedModel(kind, tuple(frame.feature_names), params, int(seed), estimator,
+                       domain_balance)
