@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Sign in - Talos</title>
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="login">
+<main class="panel">
+  <h1 class="hint">Talos</h1>
+  <p class="hint" id="login-error" role="alert" data-slot="error" hidden></p>
+  <form method="post" action="/login" data-slot="signin">
+    <p class="hint"><label for="token">Access token</label></p>
+    <p class="hint"><input id="token" name="token" type="password" size="28" required maxlength="1024" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-describedby="login-error login-help" autofocus></p>
+    <p class="hint"><button type="submit">Sign in</button></p>
+    <p class="hint" id="login-help">The token is set with TALOS_WEB_TOKEN or --token-file, or was printed once when <code>talos web</code> started.</p>
+  </form>
+  <form method="post" action="/logout" data-slot="signout" hidden>
+    <p class="hint">You are signed in. <a href="/">Open the traffic view</a></p>
+    <p class="hint"><button type="submit">Sign out</button></p>
+  </form>
+</main>
+</body>
+</html>

@@ -1,0 +1,148 @@
+/* Playback panel, now-playing strip, and how the left column shares its height. */
+
+/* a little wider than app.css has it: dataset names and the published setup need the room */
+@media (min-width: 901px) { :root { --left-w: 264px; } }
+@media (min-width: 1341px) { :root { --left-w: 292px; } }
+@media (min-width: 1700px) { :root { --left-w: 320px; } }
+
+#left { overflow-y: auto; }
+/* when height runs short the sensor list gives way first, then playback scrolls */
+#panel-playback { flex: 0 1 auto; min-height: 210px; }
+#panel-playback.collapsed { min-height: 0; }
+#panel-playback .body { display: flex; flex-direction: column; overflow: hidden; }
+#panel-playback.collapsed .body { display: none; }
+#pb-form { display: flex; flex-direction: column; min-height: 0; }
+/* the two gradients that move with the content hide the shadows at either end, so a shadow means "more" */
+.pb-scroll { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px; overflow: auto; min-height: 0;
+  background: linear-gradient(var(--panel) 30%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--panel) 70%) bottom / 100% 24px no-repeat local,
+    linear-gradient(rgb(0 0 0 / .55), transparent) top / 100% 9px no-repeat scroll,
+    linear-gradient(transparent, rgb(150 170 190 / .28)) bottom / 100% 11px no-repeat scroll; }
+.pb-scroll > * { flex: none; }
+#pb-entry, #pb-attack { width: 100%; min-width: 0; }
+/* one or two lines of the description; opening "About this" shows all of it */
+#pb-details summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.35; cursor: pointer; }
+#pb-details[open] summary { display: block; }
+#pb-details .more { color: var(--text); text-decoration: underline; margin-right: 3px; }
+#pb-random-note { color: var(--sensor); line-height: 1.35; }
+#pb-form.mixing #pb-sim, #pb-form.mixing #pb-replay { outline: 1px dashed var(--edge); outline-offset: 3px; }
+.pb-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 5px 8px; }
+.pb-grid label { font-size: 11.5px; color: var(--muted); }
+.pb-grid > label.pb-wide { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px; }
+.pb-grid select, .pb-grid input { color: var(--text); }
+.pb-wide { grid-column: 1 / -1; }
+.pb-field { display: grid; gap: 2px; align-content: end; }
+.pb-label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 5px; }
+.range { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.pb-field label.differs { color: var(--sensor); }
+.pb-field label.differs::after { content: " ≠"; }
+#panel-playback input { width: 100%; min-width: 0; background: var(--raised); border: 1px solid var(--edge); border-radius: 4px; padding: 3px 6px; min-height: 26px; font-size: 13px; }
+#panel-playback input[aria-invalid="true"] { border-color: var(--attack); }
+.stepper { display: flex; }
+.stepper input { flex: 1; text-align: center; border-radius: 0 !important; appearance: textfield; -moz-appearance: textfield; }
+.stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
+.stepper button { flex: none; width: 24px; padding: 0; }
+.stepper button:first-child { border-radius: 4px 0 0 4px; border-right: 0; }
+.stepper button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+
+#pb-published table { font-size: 11px; line-height: 1.3; }
+/* app.css styles every table as the flow table, down to stacking its rows on a phone */
+#pb-published thead { display: table-header-group; position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+#pb-published tr { display: table-row; }
+#pb-published th, #pb-published td { display: table-cell; }
+#pb-published th, #pb-published td { padding: 2px 4px 2px 0; white-space: normal; height: auto; vertical-align: top; overflow-wrap: anywhere; box-shadow: none; border-bottom: 1px solid var(--line); text-align: left; }
+#pb-published thead th { position: static; }
+#pb-published th:first-child { width: 29%; color: var(--muted); font-weight: 500; }
+#pb-published th:last-child, #pb-published td:last-child { width: 24%; }
+#pb-published tbody tr { cursor: default; display: table-row; padding: 0; border: 0; }
+#pb-published tbody tr:hover { background: none; }
+#pb-published tr.differs td:last-child { color: var(--sensor); font-weight: 600; }
+#pb-source { font-size: 10.5px; margin-top: 3px; overflow-wrap: anywhere; }
+#pb-source a { color: var(--focus); }
+#pb-note { font-size: 11px; }
+
+.pb-actions { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; padding: 7px 9px; flex: none; border-top: 1px solid var(--line); }
+.pb-actions button { padding: 3px 4px; white-space: nowrap; }
+#pb-play { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
+#pb-random[aria-pressed="true"] { border-color: var(--sensor); color: var(--sensor); font-weight: 600; }
+.pb-actions button:disabled, #reset-all:disabled { opacity: .55; cursor: progress; }
+#pb-next { padding: 0 9px 6px; flex: none; }
+#pb-status { padding: 0 9px 7px; flex: none; color: var(--attack); overflow-wrap: anywhere; max-height: 5.2em; overflow: auto; }
+#pb-status:empty { display: none; }
+
+/* collapsed or not, two things stay readable: where verdicts come from, and that no engine is built */
+#panel-sensors { flex: 0 100 auto; min-height: 100px; }
+#panel-sensors.collapsed { min-height: 0; }
+#panel-engine.collapsed .body { display: block; }
+#panel-engine.collapsed .engine { gap: 0 8px; padding: 0 10px 6px; font-size: 11.5px; line-height: 1.35; }
+#panel-engine.collapsed .engine .note { display: none; }
+@media (max-height: 800px) and (min-width: 901px) {
+  #left { gap: 6px; }
+  .source-line { font-size: 11.5px; padding: 4px 10px 5px; line-height: 1.35; }
+  .pb-scroll { gap: 5px; padding-top: 6px; }
+  #pb-details summary { -webkit-line-clamp: 1; }
+  #pb-next { display: none; } /* the strip has the countdown and the button says it is on */
+  .pb-actions { padding: 5px 9px; }
+}
+
+/* now playing: over the top of the view, between the side panels */
+#now-playing { position: absolute; z-index: 2; top: var(--top-h); left: var(--left-w); right: var(--right-w); width: fit-content; max-width: calc(100% - var(--left-w) - var(--right-w) - 16px); margin: 8px auto 0; padding: 5px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font-size: 12px; max-height: 30vh; overflow: auto; }
+#np-random { color: var(--sensor); font-weight: 600; }
+#np-items li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0 9px; }
+#np-items li + li { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 3px; }
+#np-items strong { font-size: 12.5px; overflow-wrap: anywhere; }
+.np-badge { font-size: 10px; font-weight: 700; letter-spacing: .08em; padding: 0 5px; border-radius: 3px; background: var(--sensor); color: var(--bg); border: 1px solid var(--sensor); }
+.np-badge[data-kind="replay"] { background: none; border-style: dashed; color: var(--sensor); }
+.np-counts { color: var(--muted); }
+#np-about { font-size: 11px; color: var(--muted); text-align: center; }
+#np-about summary { cursor: pointer; text-decoration: underline; }
+#np-basis li { margin-top: 3px; }
+
+/* the legend keeps a readable width; the buttons drop below it when both cannot fit */
+#overlay { flex-wrap: wrap; }
+#overlay .legend { flex: 1 1 230px; min-width: 200px; }
+#view-buttons .group, #camera-buttons { display: flex; gap: 4px; }
+#camera-buttons button { min-width: 28px; padding-inline: 5px; }
+#view-buttons button { pointer-events: auto; }
+#pause-note { pointer-events: auto; flex-basis: 100%; text-align: right; color: var(--sensor); font-size: 12px; font-weight: 600; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
+#pause-note:empty { display: none; }
+
+/* the canvas runs under the panels, so its focus ring is drawn round the part left in view */
+#focus-ring { display: none; position: absolute; left: var(--left-w); right: var(--right-w); top: var(--top-h); bottom: var(--flows-h); border: 2px solid var(--focus); pointer-events: none; }
+#view:has(#scene:focus-visible) #focus-ring { display: block; }
+#scene:focus-visible { outline: none; }
+.stale-data #now-playing, .stale-data #np-random { color: var(--muted); }
+/* messages over the view start below the strip */
+#app:has(#now-playing:not([hidden])) #view-message,
+#app:has(#now-playing:not([hidden])) #empty.aside { top: calc(var(--top-h) + var(--np-h, 0px) + 18px); }
+
+#signout { font-size: 12px; color: var(--muted); }
+#signout:hover { color: var(--text); }
+#view-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; flex: 0 1 auto; max-width: 100%; margin-left: auto; }
+#reset-all-error { pointer-events: auto; flex-basis: 100%; max-width: 280px; margin-left: auto; padding: 4px 8px; background: var(--panel); border: 1px solid var(--attack); color: var(--text); font-size: 12px; }
+#reset-all-error:empty { display: none; }
+
+@media (max-width: 900px) {
+  #left, #right, #panel-flows { height: 40%; }
+  #now-playing { position: static; width: auto; max-width: none; margin: 0; flex: none; max-height: 118px; border-width: 0 0 1px; border-radius: 0; padding: 4px 10px; font-size: 11.5px; line-height: 1.3; }
+  #np-items strong { font-size: 12px; }
+  #overlay .legend { flex-basis: 100%; }
+  #overlay .legend li:last-child { display: list-item; }
+  #view-buttons { margin: 0; flex: 1 1 100%; justify-content: space-between; }
+  #view-buttons button { min-height: 32px; }
+  #camera-buttons button { min-width: 32px; }
+  #focus-ring { inset: 0; }
+  #np-items li { justify-content: flex-start; gap: 0 7px; }
+  #tabs:has(button[data-tab="playback"]:not([hidden])) { grid-template-columns: repeat(5, 1fr); }
+  #app[data-tab="playback"] #left { display: flex; }
+  #app[data-tab="playback"] #left > :not(#panel-playback), #app[data-tab="sensors"] #panel-playback { display: none; }
+  #panel-playback { flex: 1 1 0; min-height: 0; }
+  #panel-playback h2 { display: none; }
+  #panel-playback .body, #panel-playback.collapsed .body { display: flex; flex: 1; border-top: 0; }
+  #pb-form { flex: 1; }
+  .pb-scroll { flex: 1 1 0; }
+  #panel-playback input, #panel-playback select, .pb-actions button, .stepper button { min-height: 34px; }
+  #panel-playback input, #panel-playback select { font-size: 16px; }
+  .stepper button { width: 36px; }
+  #view-buttons button kbd { display: none; }
+}
