@@ -92,14 +92,19 @@ class Config:
         return zones.resolve(self.root, self.zone_templates[name], dataset, **scope)
 
     def source_of(self, dataset: str) -> str:
-        """Which of the three kinds of place this dataset's traffic came from.
+        """Which of the four kinds of place this dataset's traffic came from.
 
         Declared per dataset in config.yml; defaults to `datasets`, since a
         public IDS corpus is what an unannotated entry almost always is. The
         value matters beyond filing: a honeypot capture has no attack schedule,
         so the schedule labeller must never be pointed at one.
+
+        An imported telemetry dataset has no entry; its name gives its source,
+        so importing never has to rewrite the user's config.
         """
-        source = (self.datasets.get(dataset) or {}).get("source", zones.DEFAULT_SOURCE)
+        default = ("telemetry" if zones.TELEMETRY_DATASET.fullmatch(dataset)
+                   else zones.DEFAULT_SOURCE)
+        source = (self.datasets.get(dataset) or {}).get("source", default)
         if source not in zones.SOURCES:
             raise ConfigError(
                 f"dataset {dataset!r} declares source {source!r}; "

@@ -1,0 +1,31 @@
+# Talos -- taxonomy for the netem emulator.
+#
+# Keyed by the `family` field of the emulator's schedule_<run>.json, which the
+# labeller copies to `label_raw`. Separate from `default.yaml` so that adding
+# the emulator's names does not move the `method_sha` of any CIC table. The
+# classes are the same nine.
+
+canonical_classes:
+  benign:       traffic not involving the emulator's attacker
+  brute_force:  credential guessing against a network service (FTP/SSH/etc.)
+  dos:          single-source denial of service
+  ddos:         distributed / reflected-amplified denial of service
+  web_attack:   attacks on web applications (brute force login, XSS, SQLi)
+  heartbleed:   OpenSSL heartbeat memory-disclosure exploitation
+  infiltration: exploitation + inside-out activity (backdoor, internal scan)
+  botnet:       C2 traffic between bot-infected hosts and controller
+  portscan:     port / service reconnaissance
+
+# Only the brute force has to send payload to have happened; an empty
+# connection is the mechanism of a SYN flood, a scan and a slow DoS.
+requires_payload:
+  - bruteforce
+
+raw_to_canonical:
+  bruteforce: brute_force
+  dos_syn: dos
+  dos_slow: dos
+  # The first capture (run_20260701_205602) wrote the class as the family.
+  dos: dos
+  portscan: portscan
+  portscan_svc: portscan

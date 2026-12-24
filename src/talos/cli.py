@@ -448,7 +448,7 @@ def cmd_admit(args, extra) -> int:
     from talos.data.canonical.admission import REJECT, audit_domain
     from talos.data.canonical.build import CanonicalError
     from talos.data.feature.featureset import FeatureError, FeatureSetLoader
-    from talos.experiment.loader import ExperimentError
+    from talos.experiment.loader import ExperimentError, ExperimentLoader
     from talos.experiment.run import ADMISSIONS, DEFAULT_FEATURE_SET, load_frame
     from talos.model.registry.runs import admission_path, data_hash
 
@@ -456,7 +456,11 @@ def cmd_admit(args, extra) -> int:
     p.add_argument("--dataset", required=True)
     p.add_argument("--reference", nargs="+", default=[],
                    help="datasets already admitted, to compare against")
-    p.add_argument("--method", default="schedule", help="which labelled table")
+    p.add_argument("--method", default=None,
+                   help="which labelled table, for every dataset (default: schedule)")
+    p.add_argument("--experiment", default=None,
+                   help="take each dataset's label method, the lake and the extractor "
+                        "from this experiment, so the ledger finds the report")
     p.add_argument("--features", default=DEFAULT_FEATURE_SET)
     p.add_argument("--feature-space", default=None)
     p.add_argument("--cap-per-family", type=int, default=None)
@@ -472,9 +476,24 @@ def cmd_admit(args, extra) -> int:
     try:
         if a.dataset in a.reference:
             raise ValueError(f"{a.dataset!r} cannot be its own reference")
-        loaded = load_frame(cfg, [a.dataset, *a.reference], labels=a.method,
+        datasets = [a.dataset, *a.reference]
+        feature_space = a.feature_space
+        if a.experiment:
+            if a.method:
+                raise ValueError("--experiment already says each dataset's method; "
+                                 "drop --method")
+            spec = ExperimentLoader().load(a.experiment)
+            methods = {d: spec.labels_for(d) for d in datasets}
+            # As `run_experiment` reads them, or the hashes would not match.
+            if spec.lake:
+                cfg.root = zones.normalise_root(spec.lake)
+            feature_space = feature_space or get_extractor(
+                spec.extractor, **cfg.doc.get(spec.extractor, {})).feature_space
+        else:
+            methods = dict.fromkeys(datasets, a.method or "schedule")
+        loaded = load_frame(cfg, datasets, labels=methods,
                             features=FeatureSetLoader().load(a.features),
-                            feature_space=a.feature_space or _feature_space(cfg),
+                            feature_space=feature_space or _feature_space(cfg),
                             cap_per_family=a.cap_per_family,
                             keep_attempts=a.keep_attempts)
         if loaded.missing:
@@ -502,7 +521,7 @@ def cmd_admit(args, extra) -> int:
     rows_hash = data_hash(frame.take(frame.domain == a.dataset))
     name = admission_path(ADMISSIONS, a.dataset, rows_hash).with_suffix("")
     path = ProvenanceService(cfg.reports).run_report(str(name), {
-        **report.to_dict(), "data_hash": rows_hash, "labels": a.method,
+        **report.to_dict(), "data_hash": rows_hash, "labels": methods[a.dataset],
         "feature_set": a.features, "cap_per_family": a.cap_per_family,
         "keep_attempts": a.keep_attempts})
     print(f"written       {path}")
@@ -608,6 +627,13 @@ def cmd_telemetry(args, extra) -> int:
     from talos.data.ingestion.telemetry import main as telemetry
 
     return telemetry(extra, config_path=args.config)
+
+
+def cmd_netem(args, extra) -> int:
+    """Emulator runs into the lake, and what they still lack."""
+    from talos.data.ingestion.netem import main as netem
+
+    return netem(extra, config_path=args.config)
 
 
 # ---------------------------------------------------------------------- audit
@@ -1199,6 +1225,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("experiment", help="run a declared experiment", add_help=False)
     sub.add_parser("telemetry", help="import opt-in training telemetry",
                    add_help=False)
+    sub.add_parser("netem", help="import emulator runs, or report their coverage",
+                   add_help=False)
     sub.add_parser("export-model", help="export a saved model as a scorer",
                    add_help=False)
     sub.add_parser("audit", help="emit audit candidates, or score methods against them",
@@ -1244,6 +1272,8 @@ def main(argv=None) -> int:
             return cmd_experiment(args, extra)
         if args.cmd == "telemetry":
             return cmd_telemetry(args, extra)
+        if args.cmd == "netem":
+            return cmd_netem(args, extra)
         if args.cmd == "export-model":
             return cmd_export_model(args, extra)
         if args.cmd == "audit":

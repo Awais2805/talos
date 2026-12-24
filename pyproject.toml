@@ -60,6 +60,7 @@ where = ["src"]
 "talos.data.feature" = ["features/*.yaml"]
 "talos.data.labelling" = ["taxonomies/*.yaml", "spaces/*.yaml"]
 "talos.data.labelling.schedule" = ["manifests/*.yaml", "method.yaml"]
+"talos.data.labelling.netem" = ["method.yaml"]
 "talos.data.labelling.behavioural" = ["pools/*.yaml", "*/method.yaml"]
 "talos.data.labelling.fusion" = ["*/method.yaml"]
 
